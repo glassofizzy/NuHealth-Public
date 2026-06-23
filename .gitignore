@@ -58,3 +58,9 @@ IVF Claude Design UIUX/
 Tide Biomarkers.html
 Tide Biomarkers v2.html
 Biomarker Library CMS.html
+
+# Claude Code
+.claude/
+
+# Anatomy assets
+anatomy-20/
