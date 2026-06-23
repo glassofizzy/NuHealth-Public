@@ -1,10 +1,8 @@
-# NüHealth — Personal Biomarker Historian
+# NüHealth — Your labs, with memory.
 
 > Your health records, your machine. Upload lab reports, track trends over time, understand what your numbers mean — PII scrubbed before any cloud call, LLM setup yours to configure.
 
-<!-- SCREENSHOT PLACEHOLDER
-
--->
+<img width="1291" height="693" alt="image" src="https://github.com/user-attachments/assets/d53286b7-145d-4828-ac37-45c7cf7e02ad" />
 
 ---
 
