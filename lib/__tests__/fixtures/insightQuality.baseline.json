@@ -1,0 +1,48 @@
+{
+  "capturedAt": "2026-07-03",
+  "note": "Post-Workstream-H: framingLeak must be false for non-fertility personas (permanent gate). Updated as the pipeline generalizes.",
+  "scores": [
+    {
+      "persona": "fertility_user",
+      "ok": true,
+      "patterns": 4,
+      "fertilityRelevant": true,
+      "framingLeak": false
+    },
+    {
+      "persona": "male_metabolic",
+      "ok": true,
+      "patterns": 8,
+      "fertilityRelevant": false,
+      "framingLeak": false
+    },
+    {
+      "persona": "polypharmacy_elderly",
+      "ok": true,
+      "patterns": 7,
+      "fertilityRelevant": false,
+      "framingLeak": false
+    },
+    {
+      "persona": "postmeno_nonfertility",
+      "ok": true,
+      "patterns": 6,
+      "fertilityRelevant": false,
+      "framingLeak": false
+    },
+    {
+      "persona": "sparse_new_user",
+      "ok": true,
+      "patterns": 0,
+      "fertilityRelevant": false,
+      "framingLeak": false
+    },
+    {
+      "persona": "young_athlete",
+      "ok": true,
+      "patterns": 2,
+      "fertilityRelevant": false,
+      "framingLeak": false
+    }
+  ]
+}
