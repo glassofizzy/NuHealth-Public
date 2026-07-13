@@ -3,7 +3,10 @@ import { useEffect, useMemo, useRef, useState, useCallback } from "react";
 import { useScrollSpy } from "./useScrollSpy";
 import type {
   SupplementLibraryEntry,
-  RdaRange,
+  DoseGuideline,
+  DosePredicate,
+  DoseFactor,
+  DoseOp,
   FormVariant,
   UseCase,
   IntakeRule,
@@ -68,7 +71,7 @@ export default function NutritionLibraryCMS() {
 
   async function backfill(force = false) {
     setBackfillBusy(true);
-    setBackfillNote(force ? "Re-enriching all entries (including RDA ranges)…" : "Enriching new supplement entries from authoritative sources…");
+    setBackfillNote(force ? "Re-enriching all entries (including dosing guidelines)…" : "Enriching new supplement entries from authoritative sources…");
     const r = await fetch("/api/supplement-library/backfill", {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ force }),
@@ -100,7 +103,7 @@ export default function NutritionLibraryCMS() {
             <button
               onClick={() => backfill(true)}
               disabled={backfillBusy}
-              title="Re-enriches all entries — updates RDA ranges, use cases, and intake guidance from the latest sources"
+              title="Re-enriches all entries — updates dosing guidelines, use cases, and intake guidance from the latest sources"
               style={{ ...ghostBtn, fontSize: 12, flexShrink: 0 }}
             >
               Re-enrich all
@@ -224,7 +227,7 @@ function SupplementDetail({ entry, onChanged, onDeleted }: {
   const [antagonists, setAntagonists] = useState<NutrientRelation[]>(parseArr<NutrientRelation>(entry.antagonists));
   const [contraindications, setContraindications] = useState<ContraEntry[]>(parseArr<ContraEntry>(entry.contraindications));
   const [brandAlerts, setBrandAlerts] = useState<BrandAlert[]>(parseArr<BrandAlert>(entry.brand_alerts));
-  const [rdaRanges, setRdaRanges] = useState<RdaRange[]>(parseArr<RdaRange>(entry.rda_ranges));
+  const [guidelines, setGuidelines] = useState<DoseGuideline[]>(parseArr<DoseGuideline>(entry.dosing_guidelines));
 
   useEffect(() => {
     setForm({ compound: entry.compound, rda_display: entry.rda_display ?? "", ul_display: entry.ul_display ?? "", ul_mg: entry.ul_mg != null ? String(entry.ul_mg) : "", absorption_window_mg: entry.absorption_window_mg != null ? String(entry.absorption_window_mg) : "", form_recommendation: entry.form_recommendation ?? "", cms_notes: entry.cms_notes ?? "" });
@@ -235,7 +238,7 @@ function SupplementDetail({ entry, onChanged, onDeleted }: {
     setAntagonists(parseArr<NutrientRelation>(entry.antagonists));
     setContraindications(parseArr<ContraEntry>(entry.contraindications));
     setBrandAlerts(parseArr<BrandAlert>(entry.brand_alerts));
-    setRdaRanges(parseArr<RdaRange>(entry.rda_ranges));
+    setGuidelines(parseArr<DoseGuideline>(entry.dosing_guidelines));
     setStatus("idle");
   }, [entry.id]);
 
@@ -261,19 +264,19 @@ function SupplementDetail({ entry, onChanged, onDeleted }: {
       ...next,
       ul_mg: next.ul_mg ? parseFloat(next.ul_mg) : null,
       absorption_window_mg: next.absorption_window_mg ? parseFloat(next.absorption_window_mg) : null,
-      rda_ranges: rdaRanges,
+      dosing_guidelines: guidelines,
       forms, use_cases: useCases, intake_guidance: intakeGuidance,
       synergies, antagonists, contraindications,
     });
   }
 
-  function saveArrays(patch: { rda_ranges?: RdaRange[]; forms?: FormVariant[]; use_cases?: UseCase[]; intake_guidance?: IntakeRule[]; synergies?: NutrientRelation[]; antagonists?: NutrientRelation[]; contraindications?: ContraEntry[] }) {
+  function saveArrays(patch: { dosing_guidelines?: DoseGuideline[]; forms?: FormVariant[]; use_cases?: UseCase[]; intake_guidance?: IntakeRule[]; synergies?: NutrientRelation[]; antagonists?: NutrientRelation[]; contraindications?: ContraEntry[] }) {
     queueSave({
       compound: form.compound, rda_display: form.rda_display || null, ul_display: form.ul_display || null,
       ul_mg: form.ul_mg ? parseFloat(form.ul_mg) : null,
       absorption_window_mg: form.absorption_window_mg ? parseFloat(form.absorption_window_mg) : null,
       form_recommendation: form.form_recommendation || null, cms_notes: form.cms_notes || null,
-      rda_ranges: patch.rda_ranges ?? rdaRanges,
+      dosing_guidelines: patch.dosing_guidelines ?? guidelines,
       forms: patch.forms ?? forms,
       use_cases: patch.use_cases ?? useCases,
       intake_guidance: patch.intake_guidance ?? intakeGuidance,
@@ -283,7 +286,7 @@ function SupplementDetail({ entry, onChanged, onDeleted }: {
     });
   }
 
-  function updateRdaRanges(next: RdaRange[]) { setRdaRanges(next); saveArrays({ rda_ranges: next }); }
+  function updateGuidelines(next: DoseGuideline[]) { setGuidelines(next); saveArrays({ dosing_guidelines: next }); }
   function updateForms(next: FormVariant[]) { setForms(next); saveArrays({ forms: next }); }
   function updateUseCases(next: UseCase[]) { setUseCases(next); saveArrays({ use_cases: next }); }
   function updateIntake(next: IntakeRule[]) { setIntakeGuidance(next); saveArrays({ intake_guidance: next }); }
@@ -413,10 +416,10 @@ function SupplementDetail({ entry, onChanged, onDeleted }: {
             <Field label="UL numeric (mg, for comparison)"><input style={inputStyle} type="number" placeholder="e.g. 2500" value={form.ul_mg} onChange={e => setField("ul_mg", e.target.value)} /></Field>
             <Field label="Absorption window per dose (mg)"><input style={inputStyle} type="number" placeholder="e.g. 500 for calcium" value={form.absorption_window_mg} onChange={e => setField("absorption_window_mg", e.target.value)} /></Field>
           </div>
-          <div style={{ fontSize: 12, fontWeight: 600, textTransform: "uppercase" as const, letterSpacing: "0.07em", color: "var(--ink-3)", marginBottom: 10 }}>RDA Ranges</div>
-          <p style={{ fontSize: 12, color: "var(--ink-3)", marginTop: -4, marginBottom: 14 }}>Recommended Dietary Allowance from FNB/IOM — structured by gender, age, and life stage. Used by the dosage insight engine.</p>
-          <RdaRangesTable ranges={rdaRanges} onChange={updateRdaRanges} />
-          <Field label="RDA display note (optional — shown in drawer if ranges are empty)">
+          <div style={{ fontSize: 12, fontWeight: 600, textTransform: "uppercase" as const, letterSpacing: "0.07em", color: "var(--ink-3)", marginBottom: 10 }}>Dosing Guidelines</div>
+          <p style={{ fontSize: 12, color: "var(--ink-3)", marginTop: -4, marginBottom: 14 }}>Each guideline is a dose that applies only when its conditions match the user. Leave conditions empty for an always-on baseline. Situational doses (biomarker / condition / treatment) surface only at strong/moderate evidence. Used by the dosage insight engine.</p>
+          <DosingGuidelinesTable guidelines={guidelines} onChange={updateGuidelines} />
+          <Field label="Dose display note (optional — shown in drawer if no guidelines)">
             <input style={{ ...inputStyle, marginTop: 12 }} placeholder="e.g. 1,000–1,200 mg/day (adult females)" value={form.rda_display} onChange={e => setField("rda_display", e.target.value)} />
           </Field>
         </section>
@@ -771,67 +774,124 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
 }
 
 const sectionStyle: React.CSSProperties = { padding: "28px 24px 24px", marginBottom: 16 };
-// ── RDA Ranges Table ──────────────────────────────────────────────────────────
+// ── Dosing Guidelines Table (predicate editor) ────────────────────────────────
 
-const RDA_PHASES: Array<{ value: string; label: string }> = [
-  { value: "", label: "—" },
-  { value: "pregnant", label: "Pregnant" },
-  { value: "lactating", label: "Lactating" },
+const DOSE_KINDS: DoseGuideline["kind"][] = ["rda", "ai", "general", "repletion", "maintenance", "therapeutic", "performance"];
+const DOSE_UNITS: DoseGuideline["unit"][] = ["mg", "mcg", "IU", "g"];
+const EVIDENCE_LEVELS: DoseGuideline["evidence"][] = ["strong", "moderate", "weak", "emerging"];
+const PROTOCOL_PHASES: Array<{ value: string; label: string }> = [
+  { value: "", label: "—" }, { value: "loading", label: "Loading" }, { value: "maintenance", label: "Maintenance" },
 ];
+const DOSE_FACTORS: DoseFactor[] = ["age", "sex", "life_stage", "weight_kg", "biomarker", "active_condition", "active_treatment", "goal", "active_symptom", "reported_side_effect"];
+const DOSE_OPS: DoseOp[] = ["eq", "lt", "lte", "gt", "gte", "between", "matches", "present"];
 
-function RdaRangesTable({ ranges, onChange }: { ranges: RdaRange[]; onChange: (r: RdaRange[]) => void }) {
-  const cellStyle: React.CSSProperties = { padding: "5px 6px", border: "1px solid var(--hair)", borderRadius: 4, background: "var(--surface)", color: "var(--ink)", fontSize: 12, outline: "none", width: "100%" };
-  const numStyle: React.CSSProperties = { ...cellStyle, fontFamily: "'JetBrains Mono', monospace" };
+const cellStyle: React.CSSProperties = { padding: "5px 6px", border: "1px solid var(--hair)", borderRadius: 4, background: "var(--surface)", color: "var(--ink)", fontSize: 12, outline: "none", width: "100%" };
+const numCell: React.CSSProperties = { ...cellStyle, fontFamily: "'JetBrains Mono', monospace" };
 
-  function update(idx: number, patch: Partial<RdaRange>) {
-    onChange(ranges.map((r, i) => i === idx ? { ...r, ...patch } : r));
-  }
+function emptyGuideline(): DoseGuideline {
+  return { label: null, kind: "general", evidence: "moderate", conditions: [], dose_min: null, dose_max: null, dose_per_kg: null, unit: "mg", ul: null, protocol_phase: null, protocol_note: null, rationale: null };
+}
 
-  function addRange() {
-    onChange([...ranges, { phase: null, gender: "any", age_min: null, age_max: null, rda_mg: null, ul_mg: null }]);
-  }
+function num(s: string): number | null { return s === "" ? null : parseFloat(s); }
+function numStr(v: number | null): string { return v != null ? String(v) : ""; }
 
-  function removeRange(idx: number) { onChange(ranges.filter((_, i) => i !== idx)); }
-
-  function numVal(v: number | null): string { return v != null ? String(v) : ""; }
-  function parseNum(s: string): number | null { return s === "" ? null : parseFloat(s); }
+function PredicateEditor({ predicate, onChange, onRemove }: { predicate: DosePredicate; onChange: (p: DosePredicate) => void; onRemove: () => void }) {
+  const p = predicate;
+  const needsKey = p.factor === "biomarker" || p.factor === "active_treatment" || p.factor === "goal";
+  const isNumeric = p.factor === "age" || p.factor === "weight_kg" || p.factor === "biomarker";
+  const between = p.op === "between";
+  const rangeVal = Array.isArray(p.value) ? p.value : [null, null];
 
   return (
-    <div style={{ marginBottom: 8 }}>
-      {ranges.length > 0 && (
-        <div style={{ marginBottom: 10, borderRadius: 6, border: "1px solid var(--hair)", overflow: "hidden" }}>
-          <div style={{ display: "flex", gap: 6, padding: "7px 10px", background: "var(--surface)", fontSize: 10, textTransform: "uppercase" as const, letterSpacing: "0.07em", color: "var(--ink-3)", fontWeight: 500, borderBottom: "1px solid var(--hair)" }}>
-            {["Phase", "Gender", "Age min", "Age max", "RDA (mg)", "UL (mg)", ""].map((h, i) => (
-              <div key={i} style={{ flex: [1.4, 1, 0.8, 0.8, 0.9, 0.9, 0.4][i] }}>{h}</div>
-            ))}
-          </div>
-          {ranges.map((r, idx) => (
-            <div key={idx} style={{ display: "flex", gap: 6, padding: "7px 10px", alignItems: "center", borderBottom: "1px solid var(--hair)" }}>
-              <div style={{ flex: 1.4 }}>
-                <select value={r.phase ?? ""} onChange={e => update(idx, { phase: (e.target.value || null) as RdaRange["phase"] })} style={cellStyle}>
-                  {RDA_PHASES.map(p => <option key={p.value} value={p.value}>{p.label}</option>)}
-                </select>
-              </div>
-              <div style={{ flex: 1 }}>
-                <select value={r.gender} onChange={e => update(idx, { gender: e.target.value as RdaRange["gender"] })} style={cellStyle}>
-                  <option value="any">Any</option>
-                  <option value="male">Male</option>
-                  <option value="female">Female</option>
-                </select>
-              </div>
-              {(["age_min", "age_max", "rda_mg", "ul_mg"] as const).map((field, fi) => (
-                <div key={field} style={{ flex: [0.8, 0.8, 0.9, 0.9][fi] }}>
-                  <input type="number" value={numVal(r[field])} onChange={e => update(idx, { [field]: parseNum(e.target.value) })} style={numStyle} placeholder={field === "ul_mg" ? "global" : ""} />
-                </div>
-              ))}
-              <div style={{ flex: 0.4 }}>
-                <button onClick={() => removeRange(idx)} style={{ background: "transparent", border: "none", cursor: "pointer", color: "var(--ink-3)", fontSize: 16, padding: "2px 4px" }}>🗑</button>
-              </div>
-            </div>
-          ))}
-        </div>
+    <div style={{ display: "flex", gap: 5, alignItems: "center", marginBottom: 5 }}>
+      <select value={p.factor} onChange={e => onChange({ ...p, factor: e.target.value as DoseFactor })} style={{ ...cellStyle, flex: 1.3 }}>
+        {DOSE_FACTORS.map(f => <option key={f} value={f}>{f}</option>)}
+      </select>
+      {needsKey && (
+        <input value={p.key ?? ""} onChange={e => onChange({ ...p, key: e.target.value || null })} placeholder="key" style={{ ...cellStyle, flex: 1 }} />
       )}
-      <button onClick={addRange} style={ghostBtn}>+ Add Range</button>
+      <select value={p.op} onChange={e => onChange({ ...p, op: e.target.value as DoseOp })} style={{ ...cellStyle, flex: 0.9 }}>
+        {DOSE_OPS.map(o => <option key={o} value={o}>{o}</option>)}
+      </select>
+      {p.op === "present" ? (
+        <div style={{ flex: 1.2 }} />
+      ) : between ? (
+        <div style={{ display: "flex", gap: 4, flex: 1.2 }}>
+          <input type="number" value={rangeVal[0] ?? ""} onChange={e => onChange({ ...p, value: [num(e.target.value) ?? 0, rangeVal[1] ?? 0] })} style={numCell} placeholder="min" />
+          <input type="number" value={rangeVal[1] ?? ""} onChange={e => onChange({ ...p, value: [rangeVal[0] ?? 0, num(e.target.value) ?? 0] })} style={numCell} placeholder="max" />
+        </div>
+      ) : (
+        <input
+          type={isNumeric ? "number" : "text"}
+          value={typeof p.value === "number" || typeof p.value === "string" ? String(p.value) : ""}
+          onChange={e => onChange({ ...p, value: isNumeric ? num(e.target.value) : e.target.value })}
+          placeholder={isNumeric ? "value" : "text / regex"}
+          style={{ ...(isNumeric ? numCell : cellStyle), flex: 1.2 }}
+        />
+      )}
+      <button onClick={onRemove} style={{ background: "transparent", border: "none", cursor: "pointer", color: "var(--ink-3)", fontSize: 14, padding: "0 4px" }}>×</button>
+    </div>
+  );
+}
+
+function DosingGuidelinesTable({ guidelines, onChange }: { guidelines: DoseGuideline[]; onChange: (g: DoseGuideline[]) => void }) {
+  function update(idx: number, patch: Partial<DoseGuideline>) {
+    onChange(guidelines.map((g, i) => i === idx ? { ...g, ...patch } : g));
+  }
+  function updatePredicate(gi: number, pi: number, next: DosePredicate) {
+    update(gi, { conditions: guidelines[gi].conditions.map((p, i) => i === pi ? next : p) });
+  }
+
+  return (
+    <div style={{ marginBottom: 8, display: "flex", flexDirection: "column", gap: 10 }}>
+      {guidelines.map((g, gi) => (
+        <div key={gi} style={{ border: "1px solid var(--hair)", borderRadius: 8, padding: "10px 12px", background: "var(--surface)" }}>
+          {/* Line 1: kind / evidence / doses / unit / ul */}
+          <div style={{ display: "flex", gap: 6, alignItems: "center", marginBottom: 6 }}>
+            <select value={g.kind} onChange={e => update(gi, { kind: e.target.value as DoseGuideline["kind"] })} style={{ ...cellStyle, flex: 1.2 }}>
+              {DOSE_KINDS.map(k => <option key={k} value={k}>{k}</option>)}
+            </select>
+            <select value={g.evidence} onChange={e => update(gi, { evidence: e.target.value as DoseGuideline["evidence"] })} style={{ ...cellStyle, flex: 1 }}>
+              {EVIDENCE_LEVELS.map(ev => <option key={ev} value={ev}>{ev}</option>)}
+            </select>
+            <input type="number" value={numStr(g.dose_min)} onChange={e => update(gi, { dose_min: num(e.target.value) })} placeholder="min" style={{ ...numCell, flex: 0.8 }} />
+            <input type="number" value={numStr(g.dose_max)} onChange={e => update(gi, { dose_max: num(e.target.value) })} placeholder="max" style={{ ...numCell, flex: 0.8 }} />
+            <select value={g.unit} onChange={e => update(gi, { unit: e.target.value as DoseGuideline["unit"] })} style={{ ...cellStyle, flex: 0.7 }}>
+              {DOSE_UNITS.map(u => <option key={u} value={u}>{u}</option>)}
+            </select>
+            <input type="number" value={numStr(g.dose_per_kg)} onChange={e => update(gi, { dose_per_kg: num(e.target.value) })} placeholder="/kg" style={{ ...numCell, flex: 0.7 }} />
+            <input type="number" value={numStr(g.ul)} onChange={e => update(gi, { ul: num(e.target.value) })} placeholder="UL" style={{ ...numCell, flex: 0.7 }} />
+            <button onClick={() => onChange(guidelines.filter((_, i) => i !== gi))} style={{ background: "transparent", border: "none", cursor: "pointer", color: "var(--ink-3)", fontSize: 15, padding: "0 2px" }}>🗑</button>
+          </div>
+          {/* Line 2: protocol + rationale */}
+          <div style={{ display: "flex", gap: 6, alignItems: "center", marginBottom: 8 }}>
+            <select value={g.protocol_phase ?? ""} onChange={e => update(gi, { protocol_phase: (e.target.value || null) as DoseGuideline["protocol_phase"] })} style={{ ...cellStyle, flex: 1 }}>
+              {PROTOCOL_PHASES.map(p => <option key={p.value} value={p.value}>{p.label}</option>)}
+            </select>
+            <input value={g.protocol_note ?? ""} onChange={e => update(gi, { protocol_note: e.target.value || null })} placeholder="protocol note" style={{ ...cellStyle, flex: 1.5 }} />
+            <input value={g.rationale ?? ""} onChange={e => update(gi, { rationale: e.target.value || null })} placeholder="rationale (why this dose applies)" style={{ ...cellStyle, flex: 2 }} />
+          </div>
+          {/* Line 3: conditions */}
+          <div style={{ paddingLeft: 8, borderLeft: "2px solid var(--hair)" }}>
+            <div style={{ fontSize: 10, textTransform: "uppercase" as const, letterSpacing: "0.06em", color: "var(--ink-3)", fontWeight: 600, marginBottom: 6 }}>
+              Conditions {g.conditions.length === 0 && <span style={{ textTransform: "none", fontWeight: 400 }}>— none (always-on baseline)</span>}
+            </div>
+            {g.conditions.map((p, pi) => (
+              <PredicateEditor
+                key={pi}
+                predicate={p}
+                onChange={next => updatePredicate(gi, pi, next)}
+                onRemove={() => update(gi, { conditions: g.conditions.filter((_, i) => i !== pi) })}
+              />
+            ))}
+            <button
+              onClick={() => update(gi, { conditions: [...g.conditions, { factor: "active_condition", op: "matches", value: "" }] })}
+              style={{ ...ghostBtn, fontSize: 11, padding: "4px 10px", marginTop: 2 }}
+            >+ Add condition</button>
+          </div>
+        </div>
+      ))}
+      <button onClick={() => onChange([...guidelines, emptyGuideline()])} style={ghostBtn}>+ Add guideline</button>
     </div>
   );
 }

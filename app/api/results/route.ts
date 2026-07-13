@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getDb, getResultsForBiomarker, getResultsForReport, getLatestResults, resolveRanges, computeStatus } from "@/lib/db";
+import { refreshDosageAlerts } from "@/lib/treatmentDosageInsight";
+import { recomputeAllDerived } from "@/lib/derivedBiomarkers";
 import { v4 as uuid } from "uuid";
 
 export async function GET(req: NextRequest) {
@@ -31,11 +33,21 @@ export async function POST(req: NextRequest) {
     "INSERT INTO test_results (id, report_id, biomarker_id, value, status, cycle_phase, cycle_day, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
   ).run(id, body.reportId, body.biomarkerId, body.value, status, body.cyclePhase || null, body.cycleDay || null, body.notes || null);
 
+  // A new reading may change biomarker-gated supplement doses — recompute affected alerts.
+  try { refreshDosageAlerts({ biomarkerIds: [body.biomarkerId] }); } catch (err) { console.error("[results] refreshDosageAlerts", err); }
+
+  // A new weight/height/waist/HbA1c reading changes BMI, WHtR, WHR or eAG.
+  try { recomputeAllDerived(); } catch (err) { console.error("[results] recomputeAllDerived", err); }
+
   return NextResponse.json({ id, status });
 }
 
 export async function DELETE(req: NextRequest) {
   const { id } = await req.json() as { id: string };
   getDb().prepare("DELETE FROM test_results WHERE id = ?").run(id);
+
+  // Removing a reading can change which value is "latest" for a derived input.
+  try { recomputeAllDerived(); } catch (err) { console.error("[results] recomputeAllDerived", err); }
+
   return NextResponse.json({ ok: true });
 }

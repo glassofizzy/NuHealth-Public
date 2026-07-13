@@ -15,7 +15,7 @@ function ivfCycleEvent(label: string, start: string, retrieval: string | null = 
 describe("resolveLifeStage", () => {
   it("active IVF-stim window (cycle-derived) → egg_freezing_ivf (life_event provenance)", () => {
     const intake: LifeStageProfile = { life_stage: "cycle_optimization" };
-    const events = [ivfCycleEvent("ER1 - Virtus - May 2026", "2026-04-01")];
+    const events = [ivfCycleEvent("ER1 - Clinic - May 2026", "2026-04-01")];
     const r = resolveLifeStage(intake, events, TODAY);
     expect(r.stage).toBe("egg_freezing_ivf");
     expect(r.derivedFrom).toBe("life_event");

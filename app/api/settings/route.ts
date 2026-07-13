@@ -12,6 +12,9 @@ import {
   DEFAULT_TEMPORAL_COMPATIBILITY_PROMPT_BLOCK,
 } from "@/lib/insights";
 import { RESEARCH_PROMPT, EVALUATOR_PROMPT } from "@/lib/discovery/prompts";
+import { EXPLORER_RESEARCH_PROMPT, EXPLORER_EVALUATOR_PROMPT } from "@/lib/treatmentExplorerPrompts";
+import { DRUG_LIBRARY_PROMPT } from "@/lib/drugLibraryEnrich";
+import { PROCEDURE_LIBRARY_PROMPT } from "@/lib/procedureLibraryEnrich";
 import { ENRICH_SYSTEM } from "@/lib/biomarkerEnrich";
 import { RETEST_DEFAULT_TEMPLATES } from "@/lib/retestEngine";
 import { CORRELATION_DEFAULT_TEMPLATES } from "@/lib/correlationEngine";
@@ -40,6 +43,10 @@ export async function GET() {
     judgePrompt: s.judge_prompt,
     discoveryResearchPrompt: s.discovery_research_prompt,
     discoveryEvaluatorPrompt: s.discovery_evaluator_prompt,
+    treatmentExplorerResearchPrompt: s.treatment_explorer_research_prompt,
+    treatmentExplorerEvaluatorPrompt: s.treatment_explorer_evaluator_prompt,
+    drugLibraryPrompt: s.drug_library_prompt,
+    procedureLibraryPrompt: s.procedure_library_prompt,
     perPatternDefault: PER_PATTERN_PROMPT,
     crossSystemDefault: CROSS_SYSTEM_PROMPT,
     crossSystemDerivedDefault: CROSS_SYSTEM_DERIVED_PROMPT,
@@ -48,6 +55,10 @@ export async function GET() {
     judgeDefault: JUDGE_PROMPT,
     discoveryResearchDefault: RESEARCH_PROMPT,
     discoveryEvaluatorDefault: EVALUATOR_PROMPT,
+    treatmentExplorerResearchDefault: EXPLORER_RESEARCH_PROMPT,
+    treatmentExplorerEvaluatorDefault: EXPLORER_EVALUATOR_PROMPT,
+    drugLibraryDefault: DRUG_LIBRARY_PROMPT,
+    procedureLibraryDefault: PROCEDURE_LIBRARY_PROMPT,
     llmEnabled: isLLMEnabled(),
     traceEnabled: s.trace_insights_enabled ?? 0,
   });
@@ -69,6 +80,10 @@ export async function PATCH(req: NextRequest) {
     judgePrompt?: string | null;
     discoveryResearchPrompt?: string | null;
     discoveryEvaluatorPrompt?: string | null;
+    treatmentExplorerResearchPrompt?: string | null;
+    treatmentExplorerEvaluatorPrompt?: string | null;
+    drugLibraryPrompt?: string | null;
+    procedureLibraryPrompt?: string | null;
     traceEnabled?: number | null;
   };
 
@@ -87,6 +102,10 @@ export async function PATCH(req: NextRequest) {
   if ("judgePrompt" in body) fields.judge_prompt = body.judgePrompt ?? null;
   if ("discoveryResearchPrompt" in body) fields.discovery_research_prompt = body.discoveryResearchPrompt ?? null;
   if ("discoveryEvaluatorPrompt" in body) fields.discovery_evaluator_prompt = body.discoveryEvaluatorPrompt ?? null;
+  if ("treatmentExplorerResearchPrompt" in body) fields.treatment_explorer_research_prompt = body.treatmentExplorerResearchPrompt ?? null;
+  if ("treatmentExplorerEvaluatorPrompt" in body) fields.treatment_explorer_evaluator_prompt = body.treatmentExplorerEvaluatorPrompt ?? null;
+  if ("drugLibraryPrompt" in body) fields.drug_library_prompt = body.drugLibraryPrompt ?? null;
+  if ("procedureLibraryPrompt" in body) fields.procedure_library_prompt = body.procedureLibraryPrompt ?? null;
   if ("traceEnabled" in body) fields.trace_insights_enabled = body.traceEnabled ?? 0;
 
   updateAppSettings(fields);

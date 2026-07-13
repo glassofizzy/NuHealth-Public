@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getAllSupplementLibraryEntries, getSupplementLibraryByCatalog, lookupRdaForProfile } from "@/lib/supplementLibraryEnrich";
-import { getDb, getUserProfile } from "@/lib/db";
+import { getAllSupplementLibraryEntries, getSupplementLibraryByCatalog, matchDosing, referencedBiomarkerIds } from "@/lib/supplementLibraryEnrich";
+import { buildDosingContext } from "@/lib/treatmentDosageInsight";
+import { getDb } from "@/lib/db";
 import { randomUUID } from "crypto";
 
 export const dynamic = "force-dynamic";
@@ -9,12 +10,19 @@ export async function GET(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
     const catalogId = searchParams.get("catalogId");
+    const treatmentId = searchParams.get("treatmentId");
     if (catalogId) {
       const entry = getSupplementLibraryByCatalog(catalogId, true);
-      if (!entry) return NextResponse.json({ entry: null, matched_rda: null });
-      const profile = getUserProfile();
-      const matched_rda = lookupRdaForProfile(entry.rda_ranges, profile);
-      return NextResponse.json({ entry, matched_rda });
+      if (!entry) return NextResponse.json({ entry: null, matched_dosing: null });
+      // Per-record attributes (reported side effects) feed the tolerability factor.
+      let recordAttrs: Record<string, unknown> = {};
+      if (treatmentId) {
+        const row = getDb().prepare("SELECT attributes FROM treatment_records WHERE id = ?").get(treatmentId) as { attributes: string | null } | undefined;
+        if (row?.attributes) { try { recordAttrs = JSON.parse(row.attributes) || {}; } catch { /* ignore */ } }
+      }
+      const ctx = buildDosingContext(recordAttrs, referencedBiomarkerIds(entry.dosing_guidelines));
+      const matched_dosing = matchDosing(entry.dosing_guidelines, ctx);
+      return NextResponse.json({ entry, matched_dosing });
     }
     return NextResponse.json({ entries: getAllSupplementLibraryEntries() });
   } catch (err) {

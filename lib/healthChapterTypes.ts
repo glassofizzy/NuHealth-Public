@@ -1,6 +1,6 @@
 // Client-safe: no DB imports. Types + pure helpers for the Health Chapters pillar.
 // Chapters are instance-only (a future condition_catalog is additive — see plan).
-import type { LinkView } from "./entityLinkTypes";
+import type { LinkStatus, LinkView } from "./entityLinkTypes";
 import type { ObservationLog } from "./observationTypes";
 import type { InteractionFlag } from "./interactionTypes";
 
@@ -53,6 +53,24 @@ export interface InfectionInfo { culture: CultureInfo | null; sensitivities: Sen
 // The chapter routes to the full-page /ivf; this only powers the list card.
 export interface ReproductiveInfo { cycle_count: number; latest_status: string | null; latest_name: string | null }
 
+export interface BiomarkerTrackMarker {
+  label: string;
+  type: string;
+  dose: string | null;
+  date: string;
+}
+export interface BiomarkerTrackPoint { value: number; date: string; status: LinkStatus }
+export interface BiomarkerTrackView {
+  biomarker_id: string;
+  name: string;
+  unit: string | null;
+  baseline: BiomarkerTrackPoint;
+  now: BiomarkerTrackPoint;
+  markers: BiomarkerTrackMarker[];
+  pending: boolean;
+  reading_count: number;
+}
+
 /** A chapter hydrated with its allergy extension (when domain = allergy) and child episodes. */
 export interface ChapterView extends HealthChapter {
   allergy: AllergyExt | null;
@@ -61,6 +79,7 @@ export interface ChapterView extends HealthChapter {
   infection?: InfectionInfo | null;
   reproductive?: ReproductiveInfo | null;
   logs?: ObservationLog[];
+  biomarkerTracks?: BiomarkerTrackView[];
   /** S5 — interaction/contraindication flags touching this chapter (either endpoint). */
   flags?: InteractionFlag[];
 }

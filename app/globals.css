@@ -86,6 +86,36 @@
 
 * { box-sizing: border-box; }
 html { margin: 0; padding: 0; scrollbar-gutter: stable; }
+
+/* ─── Scrollbars — auto-hiding, minimalist (all scrollables, both axes) ───
+   Thumb colour lives in a registered custom property so it can transition:
+   transparent at rest → soft dark gray while scrolling ([data-scrolling],
+   set by <ScrollbarActivity/>) or while hovering the scrollbar gutter,
+   fading back out ~0.9s after scrolling stops. */
+@property --sb-thumb {
+  syntax: "<color>";
+  inherits: false;
+  initial-value: transparent;
+}
+:root { --sb-thumb-on: oklch(0.45 0.012 60 / 0.55); }
+* { transition: --sb-thumb 0.35s ease; }
+[data-scrolling] { --sb-thumb: var(--sb-thumb-on); }
+
+*::-webkit-scrollbar { width: 6px; height: 6px; background: transparent; }
+*::-webkit-scrollbar-track,
+*::-webkit-scrollbar-corner { background: transparent; }
+*::-webkit-scrollbar-thumb {
+  background-color: var(--sb-thumb);
+  border-radius: 999px;
+}
+*::-webkit-scrollbar-thumb:hover,
+*::-webkit-scrollbar-thumb:active { background-color: var(--sb-thumb-on); }
+
+/* Firefox has no ::-webkit-scrollbar; nearest equivalent (no gutter hover). */
+@supports not selector(::-webkit-scrollbar) {
+  * { scrollbar-width: thin; scrollbar-color: transparent transparent; }
+  [data-scrolling] { scrollbar-color: var(--sb-thumb-on) transparent; }
+}
 body { margin: 0; padding: 0; }
 body {
   font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
@@ -201,20 +231,22 @@ a { color: inherit; text-decoration: none; }
 .lib-seg-btn:hover { color: var(--ink-2); }
 .lib-seg-btn.active { background: var(--surface); color: var(--c-optimal); font-weight: 600; box-shadow: var(--shadow-lift); }
 
-/* ─── Library CMS two-level nav (LibraryNav) ───────────────────────────────────
+/* ─── Library CMS nav (LibraryNav) ─────────────────────────────────────────────
    Full-width, above the panes — NOT inside the 320px sidecard (that clipped the
-   old 4-pill toggle). Pills are natural-width + left-aligned (not flex:1), the
-   top row scrolls and the sub row wraps, so the bar never spills and tolerates
-   future tabs. */
-.lib-nav { display: flex; flex-direction: column; gap: 10px; margin-bottom: 16px; flex-shrink: 0; }
-.lib-nav-top { display: inline-flex; align-self: flex-start; max-width: 100%; overflow-x: auto; gap: 4px; background: var(--surface-2); border-radius: 999px; padding: 3px; }
-.lib-nav-top a { padding: 6px 18px; border-radius: 999px; font-size: 13px; color: var(--ink-3); white-space: nowrap; transition: background 120ms, color 120ms; }
-.lib-nav-top a:hover { color: var(--ink-2); }
-.lib-nav-top a.active { background: var(--surface); color: var(--c-optimal); font-weight: 600; box-shadow: var(--shadow-lift); }
-.lib-nav-sub { display: flex; flex-wrap: wrap; gap: 8px; }
-.lib-nav-sub a { padding: 7px 16px; border-radius: 999px; font-size: 13px; background: var(--surface-2); color: var(--ink-3); white-space: nowrap; transition: background 120ms, color 120ms; }
-.lib-nav-sub a:hover { color: var(--ink-2); }
-.lib-nav-sub a.active { background: var(--c-optimal-soft); color: var(--c-optimal); font-weight: 600; }
+   old 4-pill toggle). Fixed-footprint segmented control: Biomarkers pill +
+   Treatments pill, where the treatment type is a dropdown ON the Treatments pill
+   (Treatments · <Type> ▾) rather than extra pills — so the row never grows. */
+.lib-nav { display: flex; margin-bottom: 16px; flex-shrink: 0; }
+.lib-nav-seg { display: inline-flex; align-items: center; gap: 4px; background: var(--surface-2); border-radius: 999px; padding: 3px; }
+.lib-nav-pill { display: inline-flex; align-items: center; gap: 7px; padding: 8px 18px; border-radius: 999px; font-size: 13px; color: var(--ink-3); background: transparent; border: none; cursor: pointer; white-space: nowrap; font-family: inherit; transition: background 120ms, color 120ms; }
+.lib-nav-pill:hover { color: var(--ink-2); }
+.lib-nav-pill.active { background: var(--surface); color: var(--c-optimal); font-weight: 600; box-shadow: var(--shadow-lift); }
+.lib-nav-caret { font-size: 10px; line-height: 1; opacity: 0.75; }
+.lib-nav-menu-wrap { position: relative; display: inline-flex; }
+.lib-nav-menu { position: absolute; top: calc(100% + 6px); left: 0; z-index: 20; min-width: 190px; display: flex; flex-direction: column; gap: 2px; padding: 6px; background: var(--surface); border: 1px solid var(--hair); border-radius: 12px; box-shadow: var(--shadow-lift); }
+.lib-nav-menu a { padding: 8px 12px; border-radius: 8px; font-size: 13px; color: var(--ink-2); white-space: nowrap; transition: background 120ms, color 120ms; }
+.lib-nav-menu a:hover { background: var(--surface-2); }
+.lib-nav-menu a.active { color: var(--c-optimal); font-weight: 600; background: var(--c-optimal-soft); }
 
 /* ─── Cards ─────────────────────────────────────────────────────────────── */
 .card {
@@ -1206,6 +1238,52 @@ a { color: inherit; text-decoration: none; }
 .status-pill.tx-attention { white-space: nowrap; }
 .interaction-banners { margin-bottom: 14px; }
 
+/* S5 — dismiss "doesn't apply to me" + reversible Dismissed section (drawer only). */
+.vax-banner-dismiss {
+  margin-left: auto; align-self: center; white-space: nowrap; cursor: pointer;
+  font-size: 12px; font-weight: 500; color: var(--ink-2);
+  background: var(--surface); border: 1px solid var(--hair); border-radius: 999px;
+  padding: 4px 13px; transition: background .12s, border-color .12s, color .12s;
+}
+.vax-banner-dismiss::before { content: "✕"; font-size: 10px; margin-right: 6px; opacity: .7; }
+.vax-banner-dismiss:hover { background: var(--surface-2); border-color: var(--ink-4); color: var(--ink); }
+.flag-dismiss-confirm {
+  margin-top: 10px; padding: 10px 12px; border-radius: 8px;
+  background: var(--surface); border: 1px solid var(--hair);
+  display: flex; flex-direction: column; gap: 8px;
+}
+.flag-dismiss-q { font-size: 12.5px; color: var(--ink-2); }
+.flag-dismiss-reason {
+  padding: 6px 9px; border: 1px solid var(--hair); border-radius: 7px;
+  background: var(--surface-2); color: var(--ink); font-size: 12.5px; outline: none;
+}
+.flag-dismiss-actions { display: flex; gap: 8px; justify-content: flex-end; }
+.flag-dismiss-cancel {
+  font-size: 12px; padding: 5px 12px; border-radius: 999px;
+  background: var(--surface); border: 1px solid var(--hair); color: var(--ink-2); cursor: pointer;
+}
+.flag-dismiss-go {
+  font-size: 12px; padding: 5px 14px; border-radius: 999px;
+  background: var(--c-atrisk); border: none; color: #fff; font-weight: 500; cursor: pointer;
+}
+.flags-dismissed { margin-top: 2px; }
+.flags-dismissed-toggle {
+  font-size: 12px; color: var(--ink-3); background: none; border: none;
+  cursor: pointer; padding: 4px 2px;
+}
+.flags-dismissed-toggle:hover { color: var(--ink-2); }
+.flags-dismissed-list { display: flex; flex-direction: column; gap: 6px; margin-top: 4px; }
+.flags-dismissed-row {
+  display: flex; align-items: center; gap: 10px; padding: 8px 12px;
+  border: 1px solid var(--hair); border-radius: 8px; background: var(--surface-2);
+}
+.flags-dismissed-msg { flex: 1; font-size: 12.5px; color: var(--ink-3); line-height: 1.4; }
+.flags-dismissed-restore {
+  font-size: 12px; padding: 4px 12px; border-radius: 999px; white-space: nowrap;
+  background: var(--surface); border: 1px solid var(--hair); color: var(--ink-2); cursor: pointer;
+}
+.flags-dismissed-restore:hover { color: var(--ink); border-color: var(--ink-4); }
+
 /* S5/B — catalog reference profile (known side effects / interactions). Lives
    inside the collapsed "Possible side effects & interactions" accordion. */
 .catalog-profile { padding: 2px 0; }
@@ -1682,4 +1760,499 @@ input:focus-visible, select:focus-visible, textarea:focus-visible {
   .tx-row-freq, .tx-chip { display: none; }
   .tx-compact-row { grid-template-columns: minmax(0, 1fr) auto; gap: 10px; }
   .tx-compact-meta { display: none; }
+}
+
+/* ─── TREATMENT EXPLORER — band + candidate cards (Claude Design export) ───
+   The banner is the app's de facto ALERT BANNER pattern going forward
+   (user decision 2026-07-10) — domain-neutral .alert-banner* names; the
+   candidate cards / pills / toggle keep the export's txc-* names.
+   Ported from design_handoff_treatments_health/"Exploring Treatment - Components.html"
+   (.txc-banner there). Deliberate deviations: app serif kept; status pills are
+   .status-pill extensions, not a second pill system. */
+:root {
+  --tx-active: oklch(0.55 0.10 200);
+  --tx-active-soft: oklch(0.55 0.10 200 / 0.10);
+  --tx-planned: oklch(0.55 0.07 285);
+  --tx-planned-soft: oklch(0.55 0.07 285 / 0.10);
+  /* indigo accent for AI-personalized content (tonal drawer "Based on you") */
+  --c-personal: oklch(0.52 0.12 264);
+  --c-personal-soft: oklch(0.52 0.12 264 / 0.10);
+}
+
+.alert-banner {
+  display: flex; align-items: stretch; gap: 22px;
+  padding: 16px 20px; min-height: 84px; margin-bottom: 20px;
+  border: 1px solid var(--tx-planned); background: var(--tx-planned-soft);
+  border-radius: var(--rad);
+}
+.alert-banner-head { flex: 0 0 auto; max-width: 300px; align-self: center; }
+.alert-banner-cards {
+  flex: 1; min-width: 0; display: flex; align-items: stretch; gap: 12px;
+  overflow-x: auto; padding: 4px 2px 8px;
+  scrollbar-width: thin; scrollbar-color: transparent transparent;
+  transition: scrollbar-color 300ms ease;
+}
+.alert-banner-cards::-webkit-scrollbar { height: 6px; }
+.alert-banner-cards::-webkit-scrollbar-track { background: transparent; }
+.alert-banner-cards::-webkit-scrollbar-thumb { background: transparent; border-radius: 999px; transition: background 300ms ease; }
+.alert-banner-cards:hover { scrollbar-color: oklch(0.5 0.015 60 / 0.55) transparent; }
+.alert-banner-cards:hover::-webkit-scrollbar-thumb { background: oklch(0.5 0.015 60 / 0.55); }
+
+/* Candidate card — one status pill per card (Researching… / Review / Failed). */
+.txc-cand {
+  flex: 0 0 auto; min-width: 268px; text-align: left;
+  display: flex; flex-direction: column; justify-content: center; gap: 9px;
+  padding: 12px 15px; border: 1px solid var(--ink-4); border-radius: var(--rad);
+  background: var(--surface); cursor: pointer;
+  transition: border-color 120ms, transform 120ms;
+}
+.txc-cand:hover { border-color: var(--ink-3); transform: translateY(-1px); }
+.txc-cand.is-pending { cursor: default; }
+.txc-cand.is-pending:hover { transform: none; border-color: var(--ink-4); }
+.txc-cand.is-failed { cursor: default; border-color: color-mix(in oklch, var(--c-atrisk) 45%, var(--hair)); }
+.txc-cand.is-failed:hover { transform: none; }
+.txc-cand-top { display: flex; align-items: center; gap: 10px; }
+.txc-cand .tx-glyph { background: transparent; border-color: transparent; }
+.txc-cand-name { font-size: 15px; color: var(--ink); flex: 1; min-width: 0; }
+.txc-cand-bot { display: flex; align-items: center; gap: 10px; }
+.txc-cand-bot .txc-saved-meta { flex: 1; min-width: 0; }
+.txc-saved-meta { font-size: 12px; color: var(--ink-3); }
+.txc-saved-open { font-size: 11.5px; color: var(--ink-3); }
+.txc-cand:hover .txc-saved-open { color: var(--ink); }
+.txc-retry {
+  display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0;
+  font-size: 12px; color: var(--ink-2); background: transparent; border: none;
+  padding: 2px; cursor: pointer; transition: color 120ms;
+}
+.txc-retry:hover { color: var(--ink); }
+.txc-saved-spin {
+  width: 10px; height: 10px; border-radius: 50%;
+  border: 1.5px solid color-mix(in oklch, var(--tx-active) 35%, transparent);
+  border-top-color: var(--tx-active);
+  animation: txc-spin 0.7s linear infinite;
+}
+@keyframes txc-spin { to { transform: rotate(360deg); } }
+
+/* Research-run tones on the shared .status-pill (spinner replaces the dot). */
+.status-pill.pill-researching { color: var(--tx-active); border-color: var(--tx-active); background: var(--tx-active-soft); }
+.status-pill.pill-researching::before { display: none; }
+.status-pill.pill-review      { color: var(--c-optimal); border-color: var(--c-optimal); background: var(--c-optimal-soft); }
+.status-pill.pill-failed      { color: var(--c-atrisk);  border-color: var(--c-atrisk);  background: var(--c-atrisk-soft); }
+
+/* Segmented intent toggle — Add to record ↔ Just exploring. */
+.txc-segtoggle {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px;
+  background: var(--bg-2); border: 1px solid var(--hair); border-radius: 999px;
+}
+.txc-seg {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  padding: 6px 12px; border-radius: 999px; font-size: 12.5px; color: var(--ink-3);
+  background: transparent; border: none; cursor: pointer; text-align: center;
+  transition: background 140ms, color 140ms, box-shadow 140ms;
+}
+.txc-seg:hover { color: var(--ink); }
+.txc-seg.active { background: var(--surface); color: var(--ink); box-shadow: 0 1px 2px oklch(0.4 0.02 60 / 0.14); }
+.txc-seg-ic { flex-shrink: 0; opacity: 0.7; transition: opacity 140ms; }
+.txc-seg.active .txc-seg-ic { opacity: 1; }
+
+/* "Exploratory" dashed pill — replaces the status pill in the report drawer. */
+.txc-exploratory {
+  display: inline-flex; align-items: center;
+  font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.06em;
+  padding: 3px 9px; border-radius: 999px;
+  border: 1px dashed var(--tx-planned); color: var(--tx-planned); background: transparent;
+}
+
+/* Section headers inside the add-treatment form (export's .tf-sec-h). */
+.vax-sec-h {
+  grid-column: 1 / -1; margin-top: 6px;
+  font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em;
+  color: var(--accent); font-weight: 600;
+}
+
+/* Narrow screens: banner head stacks above the scrolling cards. */
+@media (max-width: 640px) {
+  .alert-banner { flex-direction: column; gap: 12px; }
+  .alert-banner-head { max-width: none; align-self: stretch; }
+  .txc-cand { min-width: 240px; }
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   TREATMENT DETAIL DRAWER — "Tonal Cards" redesign.
+   Ported from TO DELETE GITIGNORE/design_handoff_treatment_drawer_tonal/
+   treatment-detail.css. Strictly additive: namespaced .txd- / .v3- / .txn-;
+   the shared .drawer / .vax-acc / .status-pill blocks above are untouched.
+   ═══════════════════════════════════════════════════════════════════════ */
+
+/* Element modifier on the shared .drawer shell: tonal drawer owns its width and
+   scrolls the body (not the aside) so header + footer stay pinned. */
+.drawer.txd { width: max(520px, 50vw); overflow-y: hidden; box-shadow: -18px 0 48px -24px oklch(0.4 0.02 60 / 0.3); }
+
+/* ── sticky header ───────────────────────────────────────────────────────── */
+.txd-head { flex: none; padding: 18px 30px 20px; border-bottom: 1px solid var(--hair); background: var(--bg); }
+.txd-head-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.txd-head-id { display: flex; align-items: center; gap: 13px; min-width: 0; flex: 1; }
+.txd-glyph {
+  width: 34px; height: 34px; border-radius: 9px; flex-shrink: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  line-height: 1; color: var(--ink-2);
+  background: var(--surface-2); border: 1px solid var(--hair);
+}
+.txd-title { font-size: 30px; margin: 0; line-height: 1; }
+/* Editable serif title (drawer-title-input twin at the tonal header size). */
+.txd-title-input {
+  font-size: 30px; font-family: var(--font-serif, serif); line-height: 1.1; letter-spacing: -0.005em;
+  border: none; background: transparent; min-width: 0; flex: 0 1 auto; width: auto; padding: 0; color: inherit;
+  border-bottom: 1px dashed transparent; border-radius: 0;
+}
+.txd-title-input:hover { border-bottom-color: var(--ink-4); }
+.txd-title-input:focus { outline: none; border-bottom-color: var(--ink-3); }
+.txd-typebadge {
+  font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--ink-2);
+  border: 1px solid var(--hair); background: var(--surface-2); border-radius: var(--rad-sm); padding: 4px 9px;
+  flex-shrink: 0;
+}
+.txd-paused { font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--tx-paused, var(--c-borderline)); margin-top: 8px; }
+
+/* ── scrolling body (auto-hide scrollbar comes from the global mechanism) ── */
+.txd-body { flex: 1; overflow-y: auto; padding: 24px 30px 30px; }
+
+/* ── details form ────────────────────────────────────────────────────────── */
+.txd-form { display: grid; grid-template-columns: 1fr 1fr; gap: 16px 24px; }
+.txd-form .vax-field { gap: 7px; }
+.txd-form .full { grid-column: 1 / -1; }
+
+/* ── side effects you've noticed ─────────────────────────────────────────── */
+.txd-se-input-row {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 7px;
+  min-height: 44px; padding: 8px 12px;
+  border: 1px solid var(--hair); border-radius: var(--rad-sm); background: var(--surface);
+}
+.txd-se-chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: 12.5px; color: var(--ink); background: var(--surface-2);
+  border: 1px solid var(--hair); border-radius: 999px; padding: 4px 6px 4px 11px;
+}
+.txd-se-chip button { width: 16px; height: 16px; border-radius: 50%; font-size: 12px; color: var(--ink-3); cursor: pointer; background: none; border: none; padding: 0; line-height: 1; }
+.txd-se-chip button:hover { background: var(--ink); color: var(--bg); }
+.txd-se-chip.readonly { padding: 4px 11px; }
+.txd-se-chip.readonly button { display: none; }
+.txd-se-input { flex: 1; min-width: 160px; border: none; outline: none; background: transparent; font-size: 13.5px; color: var(--ink); padding: 4px 2px; }
+.txd-se-input::placeholder { color: var(--ink-4); }
+.txd-se-suggest { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.txd-se-sug {
+  font-size: 12px; color: var(--ink-2); background: var(--surface);
+  border: 1px solid var(--hair); border-radius: 999px; padding: 6px 12px; cursor: pointer;
+  transition: border-color 120ms, color 120ms;
+}
+.txd-se-sug:hover { border-color: var(--ink-4); color: var(--ink); }
+
+/* ── collapsible field (side effects / notes) ────────────────────────────── */
+.txd-collapse { margin-top: 18px; }
+.txd-collapse-head { display: inline-flex; align-items: center; gap: 9px; cursor: pointer; background: none; border: none; padding: 4px 0; }
+.txd-collapse-ic { display: inline-flex; align-items: center; justify-content: center; font-size: 15px; color: var(--ink-3); line-height: 1; width: 20px; }
+.txd-collapse-head:hover .txd-collapse-ic { color: var(--ink); }
+.txd-collapse-lbl { font-size: 14px; color: var(--ink); }
+.txd-collapse-count { font-size: 11px; color: var(--ink-3); background: var(--surface-2); border: 1px solid var(--hair); border-radius: 999px; padding: 1px 8px; }
+.txd-collapse-summary { display: flex; flex-wrap: wrap; gap: 7px; margin: 10px 0 0 29px; }
+.txd-notes-preview { display: block; font-size: 13px; color: var(--ink-2); line-height: 1.5; white-space: pre-wrap; }
+.txd-collapse-body { margin: 12px 0 0 29px; }
+
+/* ── card sub-section labels + links block ───────────────────────────────── */
+.txd-acc-lbl { font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--ink-3); margin-bottom: 11px; }
+.txd-acc-lbl.warn { color: var(--c-atrisk); }
+.txd-monrow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.txd-none { font-size: 13px; color: var(--ink-4); }
+.txd-arealink {
+  font-size: 12.5px; color: var(--ink-2); background: var(--surface);
+  border: 1px solid var(--hair); border-radius: 999px; padding: 5px 12px;
+}
+.txd-advisory { font-size: 12px; color: var(--ink-4); line-height: 1.5; margin: 16px 0 0; }
+.txd-outcomes { margin-top: 14px; }
+
+/* LinkEditor restyle, scoped — chips read as monchips, add-buttons go dashed. */
+.txd-links .label { font-size: 10.5px; letter-spacing: 0.08em; color: var(--ink-3); }
+.txd-links .tx-chip {
+  font-size: 12.5px; padding: 5px 12px;
+  background: var(--surface-2); border-color: var(--hair); color: var(--ink);
+}
+.txd-links .pill-btn.ghost {
+  font-size: 12.5px; color: var(--ink-2); background: var(--surface);
+  border: 1px dashed var(--ink-4); border-radius: 999px; padding: 6px 13px;
+  transition: border-color 120ms, color 120ms;
+}
+.txd-links .pill-btn.ghost:hover { border-color: var(--ink); color: var(--ink); opacity: 1; }
+
+/* ── tonal cards ─────────────────────────────────────────────────────────── */
+.txd-tonal { display: flex; flex-direction: column; gap: 14px; }
+.txd-tonal .v3-card { border-radius: 16px; background: var(--surface-2); border: 1px solid var(--hair-2); overflow: hidden; }
+.txd-tonal .v3-head { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 18px 22px; cursor: pointer; background: none; border: none; text-align: left; }
+.txd-tonal .v3-head-l { display: flex; align-items: center; gap: 11px; }
+.txd-tonal .v3-num { font-family: var(--num-font); font-size: 12px; color: var(--ink-4); width: 18px; }
+.txd-tonal .v3-chev { font-family: var(--num-font); font-size: 16px; color: var(--ink-4); font-weight: 300; }
+.txd-tonal .v3-body { padding: 0 22px 24px; }
+.txd-tonal .vsec-title { font-family: var(--font-serif, serif); font-weight: 400; font-size: 19px; color: var(--ink); letter-spacing: 0.005em; }
+
+/* ── Health Chapter tonal drawer additions ─────────────────────────────── */
+.txd-tonal .v3-card.hc-alert {
+  background: var(--c-atrisk-soft);
+  border-color: color-mix(in oklch, var(--c-atrisk) 32%, var(--hair));
+}
+.txd-tonal .v3-card.hc-alert .vsec-title {
+  color: color-mix(in oklch, var(--c-atrisk) 62%, var(--ink));
+}
+.txd-tonal .v3-card.hc-alert .v3-num {
+  color: color-mix(in oklch, var(--c-atrisk) 45%, var(--ink-4));
+}
+.hc-overview-logs .obs-list { margin-bottom: 12px; }
+.hc-overview-logs .obs-item {
+  padding: 8px 10px;
+  border: 1px solid var(--hair);
+  border-radius: var(--rad-sm);
+  background: var(--surface);
+}
+.hc-episode-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.hc-linked-treatments { margin-bottom: 14px; }
+.hc-micro-panel {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 16px;
+  padding: 14px 16px; border: 1px solid var(--hair); border-radius: var(--rad);
+  background: var(--surface);
+}
+.hc-micro-title { font-size: 15px; color: var(--ink); }
+.hc-micro-meta { font-size: 12px; color: var(--ink-3); margin-top: 4px; }
+.hc-micro-count { text-align: right; font-family: var(--num-font); color: var(--ink); }
+.hc-micro-count span { display: block; font-size: 16px; }
+.hc-micro-count small { display: block; font-size: 10px; color: var(--ink-4); margin-top: 3px; }
+.hc-sensitivity-grid { display: flex; flex-wrap: wrap; gap: 7px; }
+.hc-sens-pill {
+  display: inline-flex; align-items: center; gap: 8px;
+  font-size: 12px; color: var(--ink-2); background: var(--surface);
+  border: 1px solid var(--hair); border-radius: 999px; padding: 5px 10px 5px 12px;
+}
+.hc-sens-pill b {
+  font-family: var(--num-font); font-size: 10px; text-transform: uppercase;
+  color: var(--ink-3); border-left: 1px solid var(--hair); padding-left: 8px;
+}
+.hc-sens-pill.sens-s { border-color: color-mix(in oklch, var(--c-optimal) 45%, var(--hair)); }
+.hc-sens-pill.sens-s b { color: var(--c-optimal); }
+.hc-sens-pill.sens-i { border-color: color-mix(in oklch, var(--c-borderline) 45%, var(--hair)); }
+.hc-sens-pill.sens-i b { color: var(--c-borderline); }
+.hc-sens-pill.sens-r { border-color: color-mix(in oklch, var(--c-atrisk) 45%, var(--hair)); }
+.hc-sens-pill.sens-r b { color: var(--c-atrisk); }
+.hc-safety-rule {
+  display: grid; grid-template-columns: auto 1fr; gap: 14px; align-items: flex-start;
+  padding: 15px 17px; border-radius: var(--rad); border: 1px solid var(--c-atrisk);
+  background: var(--c-atrisk-soft);
+}
+.hc-safety-mark {
+  width: 26px; height: 26px; border-radius: 50%; flex-shrink: 0;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 14px; font-weight: 600; color: var(--surface); font-family: var(--num-font);
+  background: var(--c-atrisk);
+}
+.hc-safety-title { font-size: 13.5px; color: var(--ink); margin-bottom: 4px; }
+.hc-safety-msg { font-size: 12.5px; color: var(--ink-2); line-height: 1.5; }
+.hc-related { display: flex; flex-wrap: wrap; gap: 8px; }
+.hc-related-chip {
+  display: inline-flex; align-items: center; gap: 8px;
+  font-size: 12.5px; color: var(--ink); background: var(--surface);
+  border: 1px solid var(--hair); border-radius: var(--rad-sm); padding: 8px 12px;
+}
+.hc-related-glyph { color: var(--ink-2); display: inline-flex; }
+.hc-related-status { font-size: 10px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--ink-4); margin-top: 2px; }
+
+/* Biomarker baseline → now track with linked-treatment markers. */
+.bmk-set { display: flex; flex-direction: column; gap: 12px; }
+.bmk-card { background: var(--surface); border: 1px solid var(--hair); border-radius: var(--rad); padding: 18px 20px 16px; }
+.bmk-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 4px; }
+.bmk-name { font-size: 16px; color: var(--ink); }
+.bmk-verdict { font-size: 10.5px; letter-spacing: 0.1em; text-transform: uppercase; font-weight: 500; white-space: nowrap; }
+.bmk-verdict.v-good { color: var(--c-optimal); }
+.bmk-verdict.v-bad  { color: var(--c-atrisk); }
+.bmk-verdict.v-flat { color: var(--ink-3); }
+.bmk-body { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 10px; margin-top: 6px; }
+.bmk-single-body { display: flex; align-items: center; justify-content: space-between; gap: 20px; margin-top: 10px; }
+.bmk-single-note { max-width: 34ch; font-size: 12.5px; line-height: 1.45; color: var(--ink-3); text-align: right; }
+.bmk-end { min-width: 0; }
+.bmk-end-now { text-align: right; }
+.bmk-val { font-family: var(--num-font); font-size: 34px; line-height: 0.92; }
+.status-ink-optimal    { color: var(--c-optimal); }
+.status-ink-borderline { color: var(--c-borderline); }
+.status-ink-atrisk     { color: var(--c-atrisk); }
+.status-ink-pending    { color: var(--ink-4); }
+.bmk-stat { display: inline-flex; align-items: center; gap: 5px; font-size: 9.5px; letter-spacing: 0.08em; text-transform: uppercase; margin-top: 6px; }
+.bmk-end-now .bmk-stat { flex-direction: row-reverse; }
+.bmk-stat::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.bmk-cap { font-size: 10px; letter-spacing: 0.09em; text-transform: uppercase; color: var(--ink-3); margin-top: 5px; }
+.bmk-mid { align-self: start; margin-top: 12px; }
+.bmk-track { position: relative; height: 46px; }
+.bmk-line { position: absolute; left: 0; right: 11px; top: 23px; height: 0; border-top: 1.3px solid var(--ink-4); }
+.bmk-arrow { position: absolute; right: 0; top: 18px; width: 10px; height: 11px; color: var(--ink-4); overflow: visible; }
+.bmk-mark {
+  position: absolute; top: 11px; transform: translateX(-50%);
+  width: 26px; height: 26px; border-radius: 50%; padding: 0;
+  border: 1px solid var(--hair); background: var(--surface); color: var(--ink-2);
+  display: grid; place-items: center; cursor: pointer; z-index: 2;
+  transition: transform .12s, box-shadow .12s, border-color .12s;
+}
+.bmk-mark-ico { width: 15px; height: 15px; display: grid; place-items: center; }
+.bmk-mark-ico .ui-mask-icon { width: 15px !important; height: 15px !important; }
+.bmk-mark:hover { transform: translateX(-50%) scale(1.12); border-color: var(--ink-3); box-shadow: 0 4px 14px -5px oklch(0.3 0.02 60 / 0.5); z-index: 5; }
+.bmk-tip {
+  position: absolute; top: calc(100% + 9px); left: 50%; transform: translateX(-50%) translateY(4px);
+  background: var(--ink); color: var(--surface); border-radius: 8px; padding: 8px 12px; min-width: 128px;
+  display: flex; flex-direction: column; gap: 2px; text-align: center;
+  opacity: 0; visibility: hidden; pointer-events: none; transition: opacity .14s, transform .14s; z-index: 20;
+  box-shadow: 0 10px 28px -10px oklch(0.2 0.02 60 / 0.7);
+}
+.bmk-mark:hover .bmk-tip { opacity: 1; visibility: visible; transform: translateX(-50%) translateY(0); }
+.bmk-tip::before { content: ""; position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%); border: 5px solid transparent; border-bottom-color: var(--ink); }
+.bmk-tip-name { font-size: 13.5px; font-weight: 500; white-space: nowrap; }
+.bmk-tip-date { font-size: 10.5px; letter-spacing: 0.05em; text-transform: uppercase; color: oklch(0.7 0.015 60); margin-top: 3px; white-space: nowrap; }
+
+@media (max-width: 640px) {
+  .bmk-body { grid-template-columns: 1fr; align-items: stretch; }
+  .bmk-end-now { text-align: left; }
+  .bmk-end-now .bmk-stat { flex-direction: row; }
+  .bmk-mid { margin-top: 2px; }
+  .bmk-single-body { align-items: flex-start; flex-direction: column; }
+  .bmk-single-note { max-width: none; text-align: left; }
+}
+
+/* ── sticky footer ───────────────────────────────────────────────────────── */
+.txd-foot {
+  flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 15px 30px; border-top: 1px solid var(--hair); background: var(--bg);
+}
+.txd-foot-left { display: flex; align-items: center; gap: 12px; }
+.txd-saved { font-size: 12px; color: var(--c-optimal); }
+.txd-delete { font-size: 13px; color: var(--c-atrisk); border: 1px solid color-mix(in oklch, var(--c-atrisk) 40%, var(--hair)); background: var(--surface); border-radius: 999px; padding: 8px 16px; cursor: pointer; transition: background 120ms; }
+.txd-delete:hover { background: var(--c-atrisk-soft); }
+
+/* ═══ NUTRITION INFO — skimmable layout inside the tonal cards ═══════════ */
+.txn { display: flex; flex-direction: column; gap: 22px; }
+.txn-lbl { font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--ink-3); margin-bottom: 11px; }
+.txn-lbl.good { color: var(--c-optimal); }
+.txn-lbl.warn { color: var(--c-atrisk); }
+.txn-tag {
+  display: inline-flex; align-items: center; gap: 5px; margin-left: 8px;
+  font-size: 9px; text-transform: uppercase; letter-spacing: 0.07em;
+  border-radius: 999px; padding: 2px 8px 2px 7px; vertical-align: middle; font-weight: 500;
+}
+.txn-tag .txn-tagicon { width: 11px; height: 11px; flex-shrink: 0; }
+.txn-tag.ai { color: var(--tx-planned); border: 1px solid var(--tx-planned); background: var(--tx-planned-soft); }
+.txn-tag.personal { color: var(--c-personal); border: 1px solid var(--c-personal); background: var(--c-personal-soft); }
+
+/* personalized provenance ("Based on") */
+.txn-basedon {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+  margin-top: 13px; padding-top: 13px;
+  border-top: 1px solid color-mix(in oklch, var(--ink) 10%, transparent);
+}
+.txn-basedon-k { font-size: 9.5px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--ink-4); margin-right: 2px; }
+.txn-prov {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: 11.5px; color: var(--ink-2); background: var(--surface);
+  border: 1px solid var(--hair); border-radius: 999px; padding: 3px 10px;
+}
+.txn-prov-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ink-4); }
+
+/* uses */
+.txn-uses { display: flex; flex-wrap: wrap; gap: 7px; }
+.txn-use {
+  display: inline-flex; align-items: center; gap: 7px;
+  font-size: 12.5px; color: var(--ink); background: var(--surface-2);
+  border: 1px solid var(--hair); border-radius: 999px; padding: 5px 11px;
+}
+.txn-use-dot { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; }
+.txn-use.s-strong   .txn-use-dot { background: var(--c-optimal); }
+.txn-use.s-moderate .txn-use-dot { background: var(--c-borderline); }
+.txn-use.s-weak     .txn-use-dot,
+.txn-use.s-emerging .txn-use-dot { background: var(--ink-4); }
+.txn-strength { font-size: 9.5px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--ink-4); }
+.txn-use.s-strong .txn-strength { color: var(--c-optimal); }
+.txn-use.s-moderate .txn-strength { color: var(--c-borderline); }
+
+/* dosage reference panel + stats */
+.txn-dose { border: 1px solid var(--hair); border-radius: var(--rad); background: var(--surface); padding: 16px 18px; box-shadow: 0 1px 2px oklch(0.4 0.02 60 / 0.05); }
+.txn-dose-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0; }
+.txn-dose-cell { display: flex; flex-direction: column; gap: 5px; padding: 0 14px; border-left: 1px solid var(--hair-2); }
+.txn-dose-cell:first-child { padding-left: 0; border-left: none; }
+.txn-dose-k { font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--ink-4); }
+.txn-dose-v { font-family: var(--num-font); font-size: 17px; color: var(--ink); font-variant-numeric: tabular-nums; }
+.txn-dose-v.hi { color: var(--c-atrisk); }
+
+/* measured number line */
+.txn-nl { position: relative; margin-top: 20px; padding-top: 64px; padding-bottom: 22px; }
+.txn-nl-axis { position: relative; height: 1.5px; background: var(--ink-3); border-radius: 2px; }
+.txn-nl-hl { position: absolute; top: 50%; transform: translateY(-50%); height: 11px; border-radius: 999px; background: oklch(0.93 0.035 150); border: 1.5px solid var(--c-optimal); z-index: 1; }
+.txn-nl-hl[data-tip] { cursor: help; }
+/* The card clips overflow and the pill sits near the axis edge — anchor the
+   tooltip's left to the pill so it grows inward instead of clipping. */
+.txn-nl-hl[data-tip]::after { left: 0; transform: none; }
+.txn-nl-limit { position: absolute; top: 50%; transform: translate(-50%, -50%); width: 5px; height: 20px; border-radius: 999px; background: var(--c-atrisk); z-index: 1; }
+.txn-nl-tick { position: absolute; top: -3px; width: 1px; height: 9px; background: var(--c-optimal); transform: translateX(-50%); z-index: 2; }
+.txn-nl-tickv { position: absolute; top: 12px; transform: translateX(-50%); white-space: nowrap; font-size: 10px; color: var(--c-optimal); font-family: var(--num-font); }
+.txn-nl-tickv.hi { color: var(--c-atrisk); }
+.txn-nl-you { position: absolute; top: 22px; height: 44px; width: 1px; background: var(--ink); transform: translateX(-50%); z-index: 4; }
+.txn-nl-you.zone-over { background: var(--c-atrisk); }
+.txn-nl-you-dot { position: absolute; bottom: -5px; left: 50%; transform: translateX(-50%); width: 12px; height: 12px; border-radius: 50%; background: var(--ink); border: 2px solid var(--surface); box-shadow: 0 0 0 1px var(--ink); }
+.txn-nl-you.zone-over .txn-nl-you-dot { background: var(--c-atrisk); box-shadow: 0 0 0 1px var(--c-atrisk); }
+.txn-nl-you-lbl { position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%); white-space: nowrap; font-size: 11px; font-family: var(--num-font); color: var(--bg); background: var(--ink); padding: 3px 9px; border-radius: 999px; }
+.txn-nl-you.zone-over .txn-nl-you-lbl { background: var(--c-atrisk); }
+
+.txn-dose-note { font-size: 11px; color: var(--ink-3); line-height: 1.45; margin-top: 10px; }
+
+/* supplemental matched-guideline rows (situational / protocol — live data the
+   handoff's single-band chart never modeled) */
+.txn-dose-rows { display: flex; flex-direction: column; gap: 6px; margin-top: 14px; }
+.txn-dose-row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.txn-dose-row-k { font-size: 12.5px; color: var(--ink-3); }
+.txn-dose-row-v { font-family: var(--num-font); font-size: 13px; color: var(--ink); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.txn-dose-row.situational { background: var(--c-optimal-soft); border-radius: var(--rad-sm); padding: 6px 10px; }
+.txn-dose-row.situational .txn-dose-row-k,
+.txn-dose-row.situational .txn-dose-row-v { color: var(--c-optimal); }
+.txn-dose-row-why { font-size: 11px; color: var(--ink-3); margin: 2px 10px 0; }
+
+/* intake guidance */
+.txn-guide { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.txn-guide li { display: flex; flex-direction: column; gap: 2px; padding: 10px 0; border-bottom: 1px solid var(--hair-2); }
+.txn-guide li:last-child { border-bottom: none; }
+.txn-guide-head { font-size: 13.5px; color: var(--ink); }
+.txn-guide-why { font-size: 12px; color: var(--ink-3); line-height: 1.45; }
+
+/* interactions */
+.txn-intx { display: grid; grid-template-columns: 1fr 1fr; gap: 22px; }
+.txn-intx-list { display: flex; flex-direction: column; gap: 8px; }
+.txn-intx-row { display: flex; flex-direction: column; gap: 2px; padding-left: 11px; border-left: 2px solid var(--hair); }
+.txn-intx-row.good { border-left-color: var(--c-optimal); }
+.txn-intx-row.warn { border-left-color: var(--c-borderline); }
+.txn-intx-name { font-size: 13px; color: var(--ink); }
+.txn-intx-note { font-size: 11.5px; color: var(--ink-3); line-height: 1.4; }
+
+/* brand alerts (live CMS data — not in the handoff; kept in the Dosage card) */
+.txn-brand { padding: 10px 12px; background: var(--c-borderline-soft); border-radius: var(--rad-sm); border: 1px solid var(--c-borderline); }
+.txn-brand-h { font-weight: 600; font-size: 13px; color: var(--c-borderline); margin-bottom: 6px; }
+.txn-brand-row { font-size: 12px; color: var(--ink-2); margin-bottom: 4px; }
+.txn-brand-row:last-child { margin-bottom: 0; }
+
+/* dosage insight — personalized: distinct indigo regardless of tone */
+.txn-insight { border: 1px solid var(--c-personal); border-radius: var(--rad); padding: 16px 18px; background: var(--c-personal-soft); }
+.txn-insight-title { font-size: 14.5px; color: var(--ink-2); margin-bottom: 8px; }
+.txn-insight-body { font-size: 13px; color: var(--ink-2); line-height: 1.55; margin: 0 0 10px; }
+.txn-insight-note { font-size: 12.5px; color: var(--ink-2); line-height: 1.5; margin: 0 0 8px; }
+.txn-insight-note-k { font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--ink-4); margin-right: 7px; }
+.txn-insight-hd { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.txn-insight-hd-l { display: inline-flex; align-items: center; }
+.txn-insight-hd-r { display: inline-flex; align-items: center; gap: 9px; text-transform: none; letter-spacing: 0; }
+.txn-updated { font-size: 11.5px; color: var(--ink-4); font-family: var(--num-font); }
+.txn-refresh-ic { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 999px; font-size: 13px; color: var(--ink-3); background: var(--surface); border: 1px solid var(--hair); cursor: pointer; line-height: 1; padding: 0; }
+.txn-refresh-ic:hover { border-color: var(--ink-4); color: var(--ink); }
+.txn-muted { font-size: 12px; color: var(--ink-3); }
+
+@media (max-width: 640px) {
+  .drawer.txd { width: 100vw; }
+  .txd-form, .txn-intx, .txn-dose-stats { grid-template-columns: 1fr; }
+  .txn-dose-cell { padding: 8px 0; border-left: none; border-top: 1px solid var(--hair-2); }
+  .txn-dose-cell:first-child { border-top: none; }
 }

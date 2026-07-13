@@ -34,6 +34,10 @@ interface SettingsResponse {
   judgePrompt: string | null;
   discoveryResearchPrompt: string | null;
   discoveryEvaluatorPrompt: string | null;
+  treatmentExplorerResearchPrompt: string | null;
+  treatmentExplorerEvaluatorPrompt: string | null;
+  drugLibraryPrompt: string | null;
+  procedureLibraryPrompt: string | null;
   perPatternDefault: string;
   crossSystemDefault: string;
   crossSystemDerivedDefault: string;
@@ -42,6 +46,10 @@ interface SettingsResponse {
   judgeDefault: string;
   discoveryResearchDefault: string;
   discoveryEvaluatorDefault: string;
+  treatmentExplorerResearchDefault: string;
+  treatmentExplorerEvaluatorDefault: string;
+  drugLibraryDefault: string;
+  procedureLibraryDefault: string;
   llmEnabled: boolean;
   traceEnabled: number;
 }
@@ -51,6 +59,8 @@ const EMPTY_VAL = {
   freshness: "", temporal: "",
   perPattern: "", crossSystem: "", crossSystemDerived: "", action: "", critic: "", judge: "",
   discoveryResearch: "", discoveryEvaluator: "",
+  explorerResearch: "", explorerEvaluator: "",
+  drugLibrary: "", procedureLibrary: "",
 };
 
 export default function AISettingsTab({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => void }) {
@@ -80,6 +90,10 @@ export default function AISettingsTab({ onDirtyChange }: { onDirtyChange?: (dirt
         judge: d.judgePrompt ?? d.judgeDefault,
         discoveryResearch: d.discoveryResearchPrompt ?? d.discoveryResearchDefault,
         discoveryEvaluator: d.discoveryEvaluatorPrompt ?? d.discoveryEvaluatorDefault,
+        explorerResearch: d.treatmentExplorerResearchPrompt ?? d.treatmentExplorerResearchDefault,
+        explorerEvaluator: d.treatmentExplorerEvaluatorPrompt ?? d.treatmentExplorerEvaluatorDefault,
+        drugLibrary: d.drugLibraryPrompt ?? d.drugLibraryDefault,
+        procedureLibrary: d.procedureLibraryPrompt ?? d.procedureLibraryDefault,
       };
       setBase(init); setVal(init);
       setTraceEnabled(d.traceEnabled ?? 0); setTraceBase(d.traceEnabled ?? 0);
@@ -87,7 +101,8 @@ export default function AISettingsTab({ onDirtyChange }: { onDirtyChange?: (dirt
   }, []);
 
   const dirty = (["insights", "enrich", "retest", "correlation", "freshness", "temporal",
-    "perPattern", "crossSystem", "crossSystemDerived", "action", "critic", "judge", "discoveryResearch", "discoveryEvaluator"] as const).some(k => val[k] !== base[k])
+    "perPattern", "crossSystem", "crossSystemDerived", "action", "critic", "judge", "discoveryResearch", "discoveryEvaluator",
+    "explorerResearch", "explorerEvaluator", "drugLibrary", "procedureLibrary"] as const).some(k => val[k] !== base[k])
     || traceEnabled !== traceBase;
   useEffect(() => { onDirtyChange?.(dirty); }, [dirty, onDirtyChange]);
 
@@ -110,6 +125,10 @@ export default function AISettingsTab({ onDirtyChange }: { onDirtyChange?: (dirt
       judgePrompt: toStored(val.judge, data.judgeDefault),
       discoveryResearchPrompt: toStored(val.discoveryResearch, data.discoveryResearchDefault),
       discoveryEvaluatorPrompt: toStored(val.discoveryEvaluator, data.discoveryEvaluatorDefault),
+      treatmentExplorerResearchPrompt: toStored(val.explorerResearch, data.treatmentExplorerResearchDefault),
+      treatmentExplorerEvaluatorPrompt: toStored(val.explorerEvaluator, data.treatmentExplorerEvaluatorDefault),
+      drugLibraryPrompt: toStored(val.drugLibrary, data.drugLibraryDefault),
+      procedureLibraryPrompt: toStored(val.procedureLibrary, data.procedureLibraryDefault),
       traceEnabled: traceEnabled,
     };
     await fetch("/api/settings", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -128,6 +147,10 @@ export default function AISettingsTab({ onDirtyChange }: { onDirtyChange?: (dirt
       judge: body.judgePrompt ?? data.judgeDefault,
       discoveryResearch: body.discoveryResearchPrompt ?? data.discoveryResearchDefault,
       discoveryEvaluator: body.discoveryEvaluatorPrompt ?? data.discoveryEvaluatorDefault,
+      explorerResearch: body.treatmentExplorerResearchPrompt ?? data.treatmentExplorerResearchDefault,
+      explorerEvaluator: body.treatmentExplorerEvaluatorPrompt ?? data.treatmentExplorerEvaluatorDefault,
+      drugLibrary: body.drugLibraryPrompt ?? data.drugLibraryDefault,
+      procedureLibrary: body.procedureLibraryPrompt ?? data.procedureLibraryDefault,
     };
     setVal(next); setBase(next);
     setTraceBase(traceEnabled);
@@ -212,6 +235,26 @@ export default function AISettingsTab({ onDirtyChange }: { onDirtyChange?: (dirt
         onChange={v => setVal(s => ({ ...s, discoveryEvaluator: v }))}
         onReset={() => setVal(s => ({ ...s, discoveryEvaluator: data.discoveryEvaluatorDefault }))}
         isCustom={val.discoveryEvaluator !== data.discoveryEvaluatorDefault} warnings={[]} />
+
+      <Editor label="Treatment Explorer — Research agent (pre-start report draft, full prompt)" value={val.explorerResearch} rows={20}
+        onChange={v => setVal(s => ({ ...s, explorerResearch: v }))}
+        onReset={() => setVal(s => ({ ...s, explorerResearch: data.treatmentExplorerResearchDefault }))}
+        isCustom={val.explorerResearch !== data.treatmentExplorerResearchDefault} warnings={[]} />
+
+      <Editor label="Treatment Explorer — Evaluator agent (report gate, full prompt)" value={val.explorerEvaluator} rows={16}
+        onChange={v => setVal(s => ({ ...s, explorerEvaluator: v }))}
+        onReset={() => setVal(s => ({ ...s, explorerEvaluator: data.treatmentExplorerEvaluatorDefault }))}
+        isCustom={val.explorerEvaluator !== data.treatmentExplorerEvaluatorDefault} warnings={[]} />
+
+      <Editor label="Drug Library — enrichment prompt (Meds / Injections, full prompt)" value={val.drugLibrary} rows={20}
+        onChange={v => setVal(s => ({ ...s, drugLibrary: v }))}
+        onReset={() => setVal(s => ({ ...s, drugLibrary: data.drugLibraryDefault }))}
+        isCustom={val.drugLibrary !== data.drugLibraryDefault} warnings={[]} />
+
+      <Editor label="Procedure / Therapy Library — enrichment prompt (full prompt)" value={val.procedureLibrary} rows={20}
+        onChange={v => setVal(s => ({ ...s, procedureLibrary: v }))}
+        onReset={() => setVal(s => ({ ...s, procedureLibrary: data.procedureLibraryDefault }))}
+        isCustom={val.procedureLibrary !== data.procedureLibraryDefault} warnings={[]} />
 
       <Editor label="Insights prompt (legacy — not applied by pipeline)" value={val.insights} mono
         onChange={v => setVal(s => ({ ...s, insights: v }))}

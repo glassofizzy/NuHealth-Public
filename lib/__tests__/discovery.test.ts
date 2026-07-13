@@ -6,7 +6,8 @@
  */
 
 import { describe, it, expect, beforeEach } from "vitest";
-import { suppressByTier1, gateAndAttach, dedupSemantic, themeFor, type ScoredProposal } from "../discovery/discover";
+import { suppressByTier1, gateAndAttach, dedupByPair, dedupSemantic, themeFor, type ScoredProposal } from "../discovery/discover";
+import { subjectOf } from "../discovery/topics";
 import { coerceProposals } from "../discovery/researchAgent";
 import { coerceVerdicts } from "../discovery/evaluatorAgent";
 import { blendExploratory } from "../discovery/blend";
@@ -85,6 +86,63 @@ describe("dedupSemantic (layer 3 — crux)", () => {
     const out = dedupSemantic([a, b]);
     expect(out).toHaveLength(1);
     expect(out[0].adjustedEvidence).toBe("established");
+  });
+});
+
+describe("dedupByPair (layer 3a — same-pair backstop)", () => {
+  const scored = (over: Partial<Proposal>, adjustedEvidence: Proposal["evidence"], claimKey: string): ScoredProposal =>
+    ({ ...prop(over), adjustedEvidence, claimKey });
+
+  it("merges same-pair + same-direction items the evaluator left under different claimKeys, keeping the strongest", () => {
+    const a = scored({ a: ref("treatment_record", "lup", "Depot Lupron"), b: ref("biomarker", "fib", "Fibroids"), relation: "may_improve", kind: "outcome_link", association: { strength: "moderate", note: "" } }, "emerging", "lupron_shrinks_fibroids_a");
+    const b = scored({ a: ref("treatment_record", "lup", "Depot Lupron"), b: ref("biomarker", "fib", "Fibroids"), relation: "may_improve", kind: "outcome_link", association: { strength: "strong", note: "" } }, "established", "lupron_shrinks_fibroids_b");
+    const out = dedupByPair([a, b]);
+    expect(out).toHaveLength(1);
+    expect(out[0].adjustedEvidence).toBe("established");
+  });
+
+  it("preserves distinct effects on different endpoints (different pairKey)", () => {
+    const fsh = scored({ a: ref("treatment_record", "lup", "Depot Lupron"), b: ref("biomarker", "fsh", "FSH"), relation: "may_improve", kind: "outcome_link" }, "established", "k1");
+    const e2 = scored({ a: ref("treatment_record", "lup", "Depot Lupron"), b: ref("biomarker", "e2", "Estradiol"), relation: "may_improve", kind: "outcome_link" }, "established", "k2");
+    expect(dedupByPair([fsh, e2])).toHaveLength(2);
+  });
+
+  it("never merges opposing directions on the same pair", () => {
+    const up = scored({ a: ref("treatment_record", "t", "X"), b: ref("biomarker", "m", "M"), relation: "may_improve", kind: "outcome_link" }, "established", "k1");
+    const down = scored({ a: ref("treatment_record", "t", "X"), b: ref("biomarker", "m", "M"), relation: "may_worsen", kind: "connection" }, "established", "k2");
+    expect(dedupByPair([up, down])).toHaveLength(2);
+  });
+
+  it("logs a pair_duplicate drop for the collapsed loser, and no kept decision (non-terminal)", () => {
+    const weak = scored({ a: ref("treatment_record", "lup", "Depot Lupron"), b: ref("biomarker", "fib", "Fibroids"), relation: "may_improve", kind: "outcome_link", association: { strength: "moderate", note: "" } }, "emerging", "a");
+    const strong = scored({ a: ref("treatment_record", "lup", "Depot Lupron"), b: ref("biomarker", "fib", "Fibroids"), relation: "may_improve", kind: "outcome_link", association: { strength: "strong", note: "" } }, "established", "b");
+    const d: DiscoveryDecision[] = [];
+    dedupByPair([weak, strong], d);
+    expect(d).toHaveLength(1);
+    expect(d[0]).toMatchObject({ stage: "pair_dedup", disposition: "dropped", reason: "pair_duplicate" });
+    expect(d[0].detail).toContain("collapsed into");
+  });
+});
+
+describe("subjectOf (band grouping)", () => {
+  const ins = (over: Partial<Proposal>): ExploratoryInsight =>
+    ({ id: "x", edgeKey: "e", claimKey: "c", themeKey: null, ...prop(over) });
+
+  it("groups a treatment endpoint under the medication name (rank 0)", () => {
+    const s = subjectOf(ins({ a: ref("treatment_record", "lup", "Depot Lupron"), b: ref("biomarker", "fib", "Fibroids") }));
+    expect(s.label).toBe("Depot Lupron");
+    expect(s.rank).toBe(0);
+  });
+
+  it("routes biomarker endpoints to a coarse clinical topic (rank 1)", () => {
+    expect(subjectOf(ins({ a: ref("biomarker", "afc", "AFC"), b: ref("pattern", "ovarian_reserve", "reserve") })).key).toBe("ovarian_reserve");
+    expect(subjectOf(ins({ a: ref("biomarker", "utv", "Uterine volume"), b: ref("biomarker", "fib", "Fibroids") })).key).toBe("uterus_adenomyosis_fibroids");
+    expect(subjectOf(ins({ a: ref("biomarker", "ldl", "LDL cholesterol"), b: ref("biomarker", "apob", "apoB") })).key).toBe("lipids_cardiovascular");
+  });
+
+  it("falls back to an endpoint label when no topic matches (rank 2)", () => {
+    const s = subjectOf(ins({ a: ref("biomarker", "zzz", "Zonulin"), b: ref("symptom", "sx", "bloating") }));
+    expect(s.rank).toBe(2);
   });
 });
 

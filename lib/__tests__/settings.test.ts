@@ -19,7 +19,7 @@ describe("Sprint L — app_settings", () => {
   beforeEach(resetSettings);
 
   it("T-K-1: default state — both prompts null", () => {
-    expect(getAppSettings()).toEqual({ insights_prompt: null, enrich_prompt: null, freshness_prompt_addition: null, temporal_compatibility_prompt_addition: null, per_pattern_prompt: null, cross_system_prompt: null, cross_system_derived_prompt: null, action_prompt: null, critic_prompt: null, judge_prompt: null, discovery_research_prompt: null, discovery_evaluator_prompt: null, trace_insights_enabled: null });
+    expect(getAppSettings()).toEqual({ insights_prompt: null, enrich_prompt: null, freshness_prompt_addition: null, temporal_compatibility_prompt_addition: null, per_pattern_prompt: null, cross_system_prompt: null, cross_system_derived_prompt: null, action_prompt: null, critic_prompt: null, judge_prompt: null, discovery_research_prompt: null, discovery_evaluator_prompt: null, treatment_explorer_research_prompt: null, treatment_explorer_evaluator_prompt: null, drug_library_prompt: null, procedure_library_prompt: null, trace_insights_enabled: null });
   });
 
   it("T-K-2: save custom insights prompt", () => {
@@ -58,7 +58,7 @@ describe("Sprint L — app_settings", () => {
 
   it("T-K-9: getAppSettings() is idempotent when the singleton row is missing", () => {
     getDb().prepare("DELETE FROM app_settings WHERE id = 'default'").run();
-    expect(getAppSettings()).toEqual({ insights_prompt: null, enrich_prompt: null, freshness_prompt_addition: null, temporal_compatibility_prompt_addition: null, per_pattern_prompt: null, cross_system_prompt: null, cross_system_derived_prompt: null, action_prompt: null, critic_prompt: null, judge_prompt: null, discovery_research_prompt: null, discovery_evaluator_prompt: null, trace_insights_enabled: null });
+    expect(getAppSettings()).toEqual({ insights_prompt: null, enrich_prompt: null, freshness_prompt_addition: null, temporal_compatibility_prompt_addition: null, per_pattern_prompt: null, cross_system_prompt: null, cross_system_derived_prompt: null, action_prompt: null, critic_prompt: null, judge_prompt: null, discovery_research_prompt: null, discovery_evaluator_prompt: null, treatment_explorer_research_prompt: null, treatment_explorer_evaluator_prompt: null, drug_library_prompt: null, procedure_library_prompt: null, trace_insights_enabled: null });
   });
 
   it("T-K-10: saving one prompt does not overwrite the other", () => {

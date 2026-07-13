@@ -3,8 +3,9 @@ import Link from "next/link";
 import { useState, useEffect } from "react";
 import BiomarkerLibraryCMS from "./BiomarkerLibraryCMS";
 import VaccineLibraryCMS from "./VaccineLibraryCMS";
-import TreatmentLibraryCMS from "./TreatmentLibraryCMS";
+import DrugLibraryCMS from "./DrugLibraryCMS";
 import NutritionLibraryCMS from "./NutritionLibraryCMS";
+import ProcedureLibraryCMS from "./ProcedureLibraryCMS";
 import LibraryNav from "./LibraryNav";
 import AISettingsTab from "./AISettingsTab";
 import HealthProfileTab from "./HealthProfileTab";
@@ -14,7 +15,7 @@ import { SETTINGS_TABS, type SettingsTabId } from "./settingsTabs";
 
 interface Props {
   activeTab: SettingsTabId;
-  librarySection?: "biomarkers" | "vaccines" | "treatments" | "nutrition";
+  librarySection?: "biomarkers" | "vaccines" | "treatments" | "nutrition" | "procedures";
   dataAiSection?: "data" | "ai" | "traces";
 }
 
@@ -58,8 +59,9 @@ export default function SettingsClient({ activeTab, librarySection = "biomarkers
           <div style={{ display: "flex", flexDirection: "column", height: "calc(100vh - 168px)" }}>
             <LibraryNav section={librarySection} />
             {librarySection === "biomarkers" ? <BiomarkerLibraryCMS />
-              : librarySection === "treatments" ? <TreatmentLibraryCMS />
+              : librarySection === "treatments" ? <DrugLibraryCMS />
               : librarySection === "nutrition" ? <NutritionLibraryCMS />
+              : librarySection === "procedures" ? <ProcedureLibraryCMS />
               : <VaccineLibraryCMS />}
           </div>
         )}

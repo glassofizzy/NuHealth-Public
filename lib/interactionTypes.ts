@@ -49,6 +49,9 @@ export interface InteractionFlag {
   message: string;
   ruleId: string | null;
   source: FlagSource;
+  /** Presentation-only: set true when the user has dismissed this flag as
+   *  not-applicable (see lib/dismissedFlags.ts). The engine never sets this. */
+  dismissed?: boolean;
 }
 
 /**

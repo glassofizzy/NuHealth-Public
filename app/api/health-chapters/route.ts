@@ -3,14 +3,27 @@ import { getChapters, createChapter } from "@/lib/healthChapterDb";
 import { getEntityLinks } from "@/lib/entityLinks";
 import { getObservationLogs } from "@/lib/observationDb";
 import { computeEntityFlags, flagsForEntity } from "@/lib/interactionFlagsService";
+import { getDismissedFlagIds, markDismissed } from "@/lib/dismissedFlags";
 import { CHAPTER_DOMAINS, type ChapterDomain, type NewChapter } from "@/lib/healthChapterTypes";
+import { refreshDosageAlerts } from "@/lib/treatmentDosageInsight";
+import { getHealthChapterBiomarkerTracks } from "@/lib/healthChapterBiomarkerTracks";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
   try {
     const interactionFlags = computeEntityFlags();   // Tier-1 flags for the whole user (S5)
-    return NextResponse.json({ chapters: getChapters().map(c => ({ ...c, links: getEntityLinks("health_chapter", c.id, c.start_date), logs: getObservationLogs("health_chapter", c.id), flags: flagsForEntity(interactionFlags, "health_chapter", c.id) })) });
+    const dismissedIds = getDismissedFlagIds();       // presentation-only mark (does not affect the engine)
+    return NextResponse.json({ chapters: getChapters().map(c => {
+      const links = getEntityLinks("health_chapter", c.id, c.start_date);
+      return {
+        ...c,
+        links,
+        logs: getObservationLogs("health_chapter", c.id),
+        flags: markDismissed(flagsForEntity(interactionFlags, "health_chapter", c.id), dismissedIds),
+        biomarkerTracks: getHealthChapterBiomarkerTracks(c, links),
+      };
+    }) });
   } catch (err) {
     console.error("[GET /api/health-chapters] fatal:", err);
     return NextResponse.json({ error: String(err) }, { status: 500 });
@@ -37,5 +50,8 @@ export async function POST(req: NextRequest) {
     allergen:      (body.allergen as string | null) ?? null,
     reaction_type: (body.reaction_type as NewChapter["reaction_type"]) ?? null,
   };
-  return NextResponse.json({ id: createChapter(input) });
+  const id = createChapter(input);
+  // A new condition may change supplement dose recommendations — recompute alerts.
+  try { refreshDosageAlerts(); } catch (err) { console.error("[health-chapters] refreshDosageAlerts", err); }
+  return NextResponse.json({ id });
 }

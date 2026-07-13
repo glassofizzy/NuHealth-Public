@@ -296,3 +296,74 @@ export const EVALUATOR_SCHEMA: JsonSchema = obj({
     }),
   },
 });
+
+// ── Treatment Explorer — pre-start report (research draft AND evaluator final) ──
+// One schema for both stages: the research agent drafts the report, the evaluator
+// re-emits the same shape after gating. Coercion caps + URL/id validation live in
+// coerceExplorerReport (lib/treatmentExplorer.ts), not the schema.
+
+const EXPLORER_CONFIDENCE_ENUM: JsonSchema = { enum: ["high", "moderate", "low"] };
+const EXPLORER_SEVERITY_ENUM: JsonSchema = { enum: ["warning", "caution", "info"] };
+const EXPLORER_SOURCE = obj({ title: str, publisher: str, url: str });
+const EXPLORER_SOURCES: JsonSchema = { type: "array", items: EXPLORER_SOURCE };
+
+export const EXPLORER_REPORT_SCHEMA: JsonSchema = obj({
+  summary: str,
+  watchOuts: {
+    type: "array",
+    items: obj({
+      title: str,
+      detail: str,
+      severity: EXPLORER_SEVERITY_ENUM,
+      confidence: EXPLORER_CONFIDENCE_ENUM,
+      sources: EXPLORER_SOURCES,
+      relatesTo: {
+        type: "array",
+        items: obj({ type: ENDPOINT_TYPE_ENUM, id: str, label: str }),
+      },
+    }),
+  },
+  recommendedDose: nullable(obj({
+    protocol: str,
+    dose_range: str,
+    source: str,
+    confidence: EXPLORER_CONFIDENCE_ENUM,
+  })),
+  biomarkersToWatch: {
+    type: "array",
+    items: obj({
+      biomarkerId: str,
+      name: str,
+      currentValue: nullable(str),
+      currentStatus: nullable(str),
+      why: str,
+      when: { enum: ["baseline", "recheck_4_6_weeks", "recheck_3_months", "if_symptomatic"] },
+      sources: EXPLORER_SOURCES,
+    }),
+  },
+  symptomWatchList: {
+    type: "array",
+    items: obj({ symptom: str, why: str, urgency: { enum: ["routine", "prompt", "urgent"] } }),
+  },
+  interactionsWithCurrent: {
+    type: "array",
+    items: obj({
+      with: str,
+      note: str,
+      severity: EXPLORER_SEVERITY_ENUM,
+      confidence: EXPLORER_CONFIDENCE_ENUM,
+      sources: EXPLORER_SOURCES,
+    }),
+  },
+  alternatives: {
+    type: "array",
+    items: obj({
+      name: str,
+      type: { enum: ["medication", "supplement", "procedure", "lifestyle"] },
+      why: str,
+      evidence: { enum: ["consensus", "mixed", "inconclusive"] },
+      sources: EXPLORER_SOURCES,
+    }),
+  },
+  questionsForDoctor: strArr,
+});

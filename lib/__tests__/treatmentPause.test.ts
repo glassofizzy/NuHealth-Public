@@ -70,8 +70,7 @@ describe("isActivelyTaken", () => {
   it("paused → false (excluded from DDI/contra evaluation)", () => {
     expect(isActivelyTaken({ status: "paused", end_date: null })).toBe(false);
   });
-  it("planned / completed / cancelled → false", () => {
-    expect(isActivelyTaken({ status: "planned", end_date: null })).toBe(false);
+  it("completed / cancelled → false", () => {
     expect(isActivelyTaken({ status: "completed", end_date: null })).toBe(false);
     expect(isActivelyTaken({ status: "cancelled", end_date: null })).toBe(false);
   });

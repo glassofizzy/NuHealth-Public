@@ -2,7 +2,7 @@ import "server-only";
 import { getDb, getUserProfile } from "./db";
 import { loadReviewedRules } from "./interactionDb";
 import {
-  evaluateInteractions, interactionFlagsToConflictHints, inferTreatmentClass,
+  evaluateInteractions, interactionFlagsToConflictHints, inferTreatmentClass, ANTIBIOTIC_RE,
   type ActiveTreatment, type ChapterInput, type ExplicitLink, type EvalProfile,
 } from "./interactionEngine";
 import { getTreatments, getCatalog } from "./treatmentDb";
@@ -20,9 +20,6 @@ import type { InteractionFlag, EndpointType, InteractionRelation, EntityRef } fr
  * own module (imported by API routes, NOT by patterns.ts) so there is no runtime
  * import cycle with patterns → interactionDb.
  */
-
-const ANTIBIOTIC_RE =
-  /antibiotic|penicillin|amoxicillin|\bcef|cephalosporin|macrolide|azithro|erythro|clarithro|quinolone|floxacin|nitrofurantoin|trimethoprim|doxycyclin|tetracyclin|metronidazole|clindamycin|vancomycin|gentamicin|\bnitro/i;
 
 const LINK_RELATIONS = new Set<InteractionRelation>(["contraindicates", "interacts_with", "caused_by"]);
 const LINK_ENDPOINT_TYPES = new Set<EndpointType>(["treatment_record", "treatment_catalog", "health_chapter", "biomarker"]);
@@ -60,8 +57,17 @@ function deriveEvalProfile(): EvalProfile {
  * `detectedPatternIds` to reuse an existing detection pass (e.g. from the
  * insights orchestration); omit to compute it here. Pass `profile` to reuse a
  * resolved profile (e.g. ctx.profile); omit to derive it here.
+ *
+ * `opts.extraTreatments` injects hypothetical treatments (Treatment Explorer —
+ * a candidate not in treatment_records) into the evaluation; they participate
+ * in every matcher exactly like an active treatment. `opts.extraContextText`
+ * adds free text (dose/indication) to the rule-matching context.
  */
-export function computeEntityFlags(detectedPatternIds?: string[], profile?: EvalProfile): InteractionFlag[] {
+export function computeEntityFlags(
+  detectedPatternIds?: string[],
+  profile?: EvalProfile,
+  opts?: { extraTreatments?: ActiveTreatment[]; extraContextText?: string[] },
+): InteractionFlag[] {
   const catalog = new Map(getCatalog().map(c => [c.id, c]));
   const treatmentViews = getTreatments();
   const chapterViews = getChapters();
@@ -102,11 +108,12 @@ export function computeEntityFlags(detectedPatternIds?: string[], profile?: Eval
   const patternIds = detectedPatternIds ?? detectPatterns(buildClinicalContext()).map(p => p.id);
 
   return evaluateInteractions({
-    treatments, chapters,
+    treatments: opts?.extraTreatments?.length ? [...treatments, ...opts.extraTreatments] : treatments,
+    chapters,
     rules: loadReviewedRules(),
     links: loadExplicitLinks(labelFor),
     profile: profile ?? deriveEvalProfile(),
-    opts: { detectedPatternIds: patternIds },
+    opts: { detectedPatternIds: patternIds, extraContextText: opts?.extraContextText },
   });
 }
 

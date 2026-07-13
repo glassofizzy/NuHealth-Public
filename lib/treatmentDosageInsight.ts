@@ -59,7 +59,6 @@ interface TreatmentRow {
   attributes: string;
 }
 
-interface LatestWeight { value: number; }
 
 const INSIGHT_PROMPT = `You are a clinical nutrition safety reviewer. A user is taking a supplement — evaluate the dose and schedule for safety and absorption efficiency.
 
@@ -170,14 +169,16 @@ export function buildDosingContext(recordAttrs: Record<string, unknown>, referen
   const life_stage = (profile?.life_stage === "pregnant" || profile?.life_stage === "lactating") ? profile.life_stage : null;
 
   const weightRow = db.prepare(
-    "SELECT value FROM test_results WHERE biomarker_id = 'weight' ORDER BY test_date DESC LIMIT 1"
+    `SELECT t.value FROM test_results t JOIN lab_reports r ON r.id = t.report_id
+     WHERE t.biomarker_id = 'weight' ORDER BY r.report_date DESC LIMIT 1`
   ).get() as { value: number } | undefined;
 
   // Latest value per referenced biomarker id.
   const biomarkers: Record<string, number> = {};
   for (const bid of referencedBiomarkers) {
     const r = db.prepare(
-      "SELECT value FROM test_results WHERE biomarker_id = ? AND value IS NOT NULL ORDER BY test_date DESC LIMIT 1"
+      `SELECT t.value FROM test_results t JOIN lab_reports r ON r.id = t.report_id
+       WHERE t.biomarker_id = ? AND t.value IS NOT NULL ORDER BY r.report_date DESC LIMIT 1`
     ).get(bid) as { value: number } | undefined;
     if (r && typeof r.value === "number") biomarkers[bid] = r.value;
   }
@@ -237,12 +238,15 @@ function parseDoseMg(dose: string): number | null {
   return n; // mg or IU (compared only against same-unit guidelines)
 }
 
+function toMg(value: number, unit: DoseGuideline["unit"]): number {
+  if (unit === "g") return value * 1000;
+  if (unit === "mcg") return value / 1000;
+  return value; // mg / IU
+}
+
 function guidelineToMg(g: DoseGuideline, field: "dose_min" | "dose_max"): number | null {
   const v = g[field];
-  if (v == null) return null;
-  if (g.unit === "g") return v * 1000;
-  if (g.unit === "mcg") return v / 1000;
-  return v; // mg / IU
+  return v == null ? null : toMg(v, g.unit);
 }
 
 /**
@@ -256,10 +260,10 @@ export function computeDosageAlert(
 ): { level: AlertLevel; reason: string } {
   const doseMg = parseDoseMg(userDose);
 
-  // Highest applicable UL (per-guideline override else global).
+  // Lowest applicable UL (per-guideline override else global), in mg.
   const uls: number[] = [];
   for (const g of [matched.baseline, ...matched.situational, ...matched.protocol]) {
-    if (g?.ul != null) { const u = guidelineToMg(g, "dose_max") != null ? (g.unit === "g" ? g.ul * 1000 : g.unit === "mcg" ? g.ul / 1000 : g.ul) : g.ul; uls.push(u); }
+    if (g?.ul != null) uls.push(toMg(g.ul, g.unit));
   }
   if (library.ul_mg != null) uls.push(library.ul_mg);
   const ul = uls.length > 0 ? Math.min(...uls) : null;
@@ -300,11 +304,11 @@ function parseLoose(raw: string): unknown | null {
   return null;
 }
 
-function coerceDosageInsight(parsed: unknown, dose: string, schedule: string): DosageInsight | null {
+function coerceDosageInsight(parsed: unknown, dose: string, schedule: string, contextHash: string, alertLevel: AlertLevel): DosageInsight | null {
   const o = parsed as Record<string, unknown>;
   if (!o || typeof o !== "object") return null;
   const levels = new Set(["ok", "info", "caution", "warning"]);
-  const alert_level = (levels.has(o.alert_level as string) ? o.alert_level : "info") as AlertLevel;
+  const alert_level = (levels.has(o.alert_level as string) ? o.alert_level : alertLevel) as AlertLevel;
   const summary = typeof o.summary === "string" ? o.summary.trim().slice(0, 120) : "";
   const explanation = typeof o.explanation === "string" ? o.explanation.trim().slice(0, 2000) : "";
   if (!summary || !explanation) return null;
@@ -320,81 +324,134 @@ function coerceDosageInsight(parsed: unknown, dose: string, schedule: string): D
     generated_at: new Date().toISOString(),
     dose_snapshot: dose,
     schedule_snapshot: schedule,
+    context_hash: contextHash,
   };
 }
 
-// Condition labels that affect absorption or UL safety.
-const RELEVANT_CONDITION_PATTERNS = /kidney|renal|ckd|celiac|crohn|colitis|inflammatory bowel|ibd|gastric bypass|bariatric|malabsorption|short bowel/i;
+/** Loads a record + parsed attrs + reviewed library entry, or a typed non-result. */
+function loadSupplementRecord(treatmentId: string):
+  | { ok: true; row: TreatmentRow; attrs: Record<string, unknown>; library: SupplementLibraryEntry }
+  | { ok: false; result: DosageInsightResult } {
+  const db = getDb();
+  const row = db.prepare(
+    "SELECT id, type, label, dose, schedule, catalog_id, attributes FROM treatment_records WHERE id = ?"
+  ).get(treatmentId) as TreatmentRow | undefined;
+  if (!row) return { ok: false, result: { type: "error", message: "treatment not found" } };
+  if (row.type !== "supplement") return { ok: false, result: { type: "rx" } };
+  let attrs: Record<string, unknown> = {};
+  try { attrs = JSON.parse(row.attributes) || {}; } catch { /* ignore */ }
+  if (!row.catalog_id) return { ok: false, result: { type: "pending" } };
+  const library = getSupplementLibraryByCatalog(row.catalog_id, true);
+  if (!library) return { ok: false, result: { type: "pending" } };
+  return { ok: true, row, attrs, library };
+}
+
+function persistAttrs(treatmentId: string, attrs: Record<string, unknown>): void {
+  getDb().prepare("UPDATE treatment_records SET attributes = ? WHERE id = ?")
+    .run(JSON.stringify(attrs), treatmentId);
+}
 
 export async function generateDosageInsight(
   treatmentId: string,
   opts?: { forceClaude?: boolean; forceRefresh?: boolean },
 ): Promise<DosageInsightResult> {
-  const db = getDb();
-  const row = db.prepare(
-    "SELECT id, type, label, dose, schedule, catalog_id, attributes FROM treatment_records WHERE id = ?"
-  ).get(treatmentId) as TreatmentRow | undefined;
-  if (!row) return { type: "error", message: "treatment not found" };
-
-  // Only supplements get dosage insights.
-  if (row.type !== "supplement") return { type: "rx" };
+  const loaded = loadSupplementRecord(treatmentId);
+  if (!loaded.ok) return loaded.result;
+  const { row, attrs, library } = loaded;
 
   const dose = row.dose ?? "";
   const schedule = row.schedule ?? "";
 
-  // Parse cached attributes.
-  let attrs: Record<string, unknown> = {};
-  try { attrs = JSON.parse(row.attributes) || {}; } catch { /* ignore */ }
+  // Build context + deterministic match/alert (cheap, no LLM).
+  const ctx = buildDosingContext(attrs, referencedBiomarkerIds(library.dosing_guidelines));
+  const contextHash = computeContextHash(ctx, dose, schedule);
+  const matched = matchDosing(library.dosing_guidelines, ctx);
+  const alert = computeDosageAlert(matched, dose, library);
 
-  // Return cached insight if dose/schedule unchanged and not forcing refresh.
+  // Always keep the deterministic alert fresh.
+  attrs.dosage_alert = { level: alert.level, reason: alert.reason, context_hash: contextHash, computed_at: new Date().toISOString() } satisfies DosageAlert;
+
+  // Return cached narrative if context unchanged and not forcing refresh.
   if (!opts?.forceRefresh) {
     const cached = attrs.dosage_insight as DosageInsight | undefined;
-    if (cached && cached.dose_snapshot === dose && cached.schedule_snapshot === schedule) {
+    if (cached && cached.context_hash === contextHash) {
+      persistAttrs(treatmentId, attrs);
       return { type: "insight", data: cached };
     }
   }
 
-  // Need a library entry (reviewed=1) to generate insight.
-  if (!row.catalog_id) return { type: "pending" };
-  const library = getSupplementLibraryByCatalog(row.catalog_id, true);
-  if (!library) return { type: "pending" };
+  if (!isLLMEnabled()) { persistAttrs(treatmentId, attrs); return { type: "no_lm" }; }
 
-  if (!isLLMEnabled()) return { type: "no_lm" };
-
-  // Load user context.
-  const profile = getUserProfile();
-  const weightRow = db.prepare(
-    "SELECT value FROM test_results WHERE biomarker_id = 'weight' ORDER BY test_date DESC LIMIT 1"
-  ).get() as LatestWeight | undefined;
-  const weight = weightRow?.value ?? null;
-
-  const chapters = db.prepare(
-    "SELECT label FROM health_chapters WHERE status IN ('active', 'monitoring', 'in_remission') ORDER BY created_at DESC"
-  ).all() as { label: string }[];
-  const relevantChapters = chapters.map(c => c.label).filter(l => RELEVANT_CONDITION_PATTERNS.test(l));
-
-  // Supplement facts from URL import (if available).
   const supplementFacts = Array.isArray(attrs.supplement_facts) ? attrs.supplement_facts as unknown[] : null;
-
-  const userContent = buildPrompt(row.label, dose, schedule, library, profile, weight, relevantChapters, supplementFacts);
+  const userContent = buildPrompt(row.label, dose, schedule, library, matched, ctx, supplementFacts);
 
   let raw: string;
   try {
-    raw = await callLLM(INSIGHT_PROMPT, userContent, { maxTokens: 1500, forceClaude: opts?.forceClaude });
+    raw = await callLLM(INSIGHT_PROMPT, userContent, { jsonMode: true, maxTokens: 4096, forceClaude: opts?.forceClaude });
   } catch (err) {
+    persistAttrs(treatmentId, attrs); // keep the alert even if the narrative fails
     return { type: "error", message: err instanceof Error ? err.message : "LLM call failed" };
   }
 
   const parsed = parseLoose(raw);
-  if (!parsed) return { type: "error", message: "unparseable LLM response" };
+  const insight = parsed ? coerceDosageInsight(parsed, dose, schedule, contextHash, alert.level) : null;
+  if (!insight) { persistAttrs(treatmentId, attrs); return { type: "error", message: "invalid insight structure returned by LLM" }; }
 
-  const insight = coerceDosageInsight(parsed, dose, schedule);
-  if (!insight) return { type: "error", message: "invalid insight structure returned by LLM" };
-
-  // Cache the insight in treatment_records.attributes.
   attrs.dosage_insight = insight;
-  db.prepare("UPDATE treatment_records SET attributes = ? WHERE id = ?")
-    .run(JSON.stringify(attrs), treatmentId);
-
+  persistAttrs(treatmentId, attrs);
   return { type: "insight", data: insight };
+}
+
+// ── Change-gated alert refresh ────────────────────────────────────────────────
+
+interface RefreshOpts {
+  /** Restrict to supplements whose guidelines reference one of these biomarker ids. */
+  biomarkerIds?: string[];
+  /** Regenerate the narrative in the background for supplements whose alert changed. */
+  regenerateNarrative?: boolean;
+}
+
+/**
+ * Recomputes the deterministic dosage_alert for affected active supplements after a
+ * context change (new chapter / treatment / biomarker). Writes the new alert only when
+ * it actually changed, and (best-effort) kicks a background narrative regen for those.
+ * Never blocks on the LLM — the alert is the synchronous guarantee.
+ */
+export function refreshDosageAlerts(opts?: RefreshOpts): void {
+  const db = getDb();
+  const rows = db.prepare(
+    "SELECT id, type, label, dose, schedule, catalog_id, attributes FROM treatment_records WHERE type = 'supplement' AND status IN ('active', 'paused')"
+  ).all() as TreatmentRow[];
+
+  for (const row of rows) {
+    if (!row.catalog_id) continue;
+    const library = getSupplementLibraryByCatalog(row.catalog_id, true);
+    if (!library) continue;
+
+    const refIds = referencedBiomarkerIds(library.dosing_guidelines);
+    // Targeted biomarker refresh: skip supplements that don't reference the uploaded markers.
+    if (opts?.biomarkerIds && opts.biomarkerIds.length > 0 && !refIds.some(id => opts.biomarkerIds!.includes(id))) continue;
+
+    let attrs: Record<string, unknown> = {};
+    try { attrs = JSON.parse(row.attributes) || {}; } catch { /* ignore */ }
+
+    const dose = row.dose ?? "";
+    const schedule = row.schedule ?? "";
+    const ctx = buildDosingContext(attrs, refIds);
+    const contextHash = computeContextHash(ctx, dose, schedule);
+
+    const prev = attrs.dosage_alert as DosageAlert | undefined;
+    if (prev && prev.context_hash === contextHash) continue; // nothing changed
+
+    const matched = matchDosing(library.dosing_guidelines, ctx);
+    const alert = computeDosageAlert(matched, dose, library);
+    attrs.dosage_alert = { level: alert.level, reason: alert.reason, context_hash: contextHash, computed_at: new Date().toISOString() } satisfies DosageAlert;
+    persistAttrs(row.id, attrs);
+
+    // Best-effort background narrative regen (fire-and-forget). The alert above is
+    // already persisted, so correctness never depends on this completing.
+    if (opts?.regenerateNarrative !== false && isLLMEnabled()) {
+      void generateDosageInsight(row.id, { forceRefresh: true }).catch(() => { /* ignore */ });
+    }
+  }
 }

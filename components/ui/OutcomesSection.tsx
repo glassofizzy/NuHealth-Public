@@ -1,5 +1,8 @@
 "use client";
 import { fmtPct, type OutcomeView, type RecordedOutcome } from "@/lib/outcomeTypes";
+import { BiomarkerTrack } from "@/components/ui/BiomarkerTrack";
+import type { BiomarkerTrackMarker, BiomarkerTrackPoint, BiomarkerTrackView } from "@/lib/healthChapterTypes";
+import type { LinkStatus } from "@/lib/entityLinkTypes";
 
 function fmtVal(v: number | null): string {
   return v == null ? "—" : v.toLocaleString("en-US", { maximumFractionDigits: 2 });
@@ -7,15 +10,39 @@ function fmtVal(v: number | null): string {
 function fmtDate(d: string | null): string {
   return d ? new Date(d).toLocaleDateString("en-SG", { year: "numeric", month: "short", day: "numeric" }) : "—";
 }
-function fmtShort(d: string | null): string {
-  return d ? new Date(d).toLocaleDateString("en-SG", { year: "2-digit", month: "short" }) : "";
+
+function statusOrFallback(status: OutcomeView["current_status"]): LinkStatus {
+  return status ?? "borderline";
 }
 
-/** Treatment → biomarker outcomes as the design "barbell" (baseline → now + % change),
- *  with retest eval, empty state, and the auto-built recorded progression (S8/S8.1/S10b). */
-export function OutcomesSection({ outcomes, recorded }: {
+function outcomePoint(value: number | null, date: string | null, status: OutcomeView["current_status"]): BiomarkerTrackPoint | null {
+  if (value == null || !date) return null;
+  return { value, date, status: statusOrFallback(status) };
+}
+
+function trackFromOutcome(o: OutcomeView, markers: BiomarkerTrackMarker[]): BiomarkerTrackView | null {
+  const now = outcomePoint(o.current_value, o.current_date, o.current_status);
+  if (!now) return null;
+  const baseline = outcomePoint(o.baseline_value, o.baseline_date, o.baseline_status) ?? now;
+  const hasTwoDistinctReadings = baseline.date !== now.date || baseline.value !== now.value;
+  return {
+    biomarker_id: o.biomarker_id,
+    name: o.name,
+    unit: o.unit,
+    baseline,
+    now,
+    markers,
+    pending: false,
+    reading_count: hasTwoDistinctReadings ? 2 : 1,
+  };
+}
+
+/** Treatment → biomarker outcomes as shared baseline → now tracks with treatment markers,
+ *  plus retest eval, empty state, and the auto-built recorded progression (S8/S8.1/S10b). */
+export function OutcomesSection({ outcomes, recorded, markers = [] }: {
   outcomes: OutcomeView[];
   recorded: RecordedOutcome[];
+  markers?: BiomarkerTrackMarker[];
 }) {
   if (outcomes.length === 0) return null;
   return (
@@ -25,6 +52,7 @@ export function OutcomesSection({ outcomes, recorded }: {
         const evalLabel = o.trend === "improved" ? "Improving" : o.trend === "worse" ? "Worsening"
           : o.due_for_retest ? "Re-test due" : "Stable";
         const recs = recorded.filter(r => r.biomarker_id === o.biomarker_id);
+        const track = trackFromOutcome(o, markers);
         return (
           <div key={o.biomarker_id} className="tx-outcome">
             <div className="tx-outcome-head">
@@ -34,21 +62,10 @@ export function OutcomesSection({ outcomes, recorded }: {
 
             {!o.has_reading_since_start ? (
               <div className="oc-empty" style={{ marginTop: 12 }}>No reading since this treatment started. <a href="/upload">Log a test →</a></div>
+            ) : track ? (
+              <BiomarkerTrack data={track} />
             ) : (
-              <div className="tx-barbell">
-                <div className="tx-barbell-end">
-                  <div className="tx-barbell-val">{fmtVal(o.baseline_value)}</div>
-                  <div className="tx-barbell-lbl">Baseline{o.baseline_date ? ` · ${fmtShort(o.baseline_date)}` : ""}</div>
-                </div>
-                <div className="tx-barbell-track">
-                  {o.pct_change != null && <span className={`tx-barbell-delta ${dir ?? ""}`}>{fmtPct(o.pct_change)}</span>}
-                  <span className="tx-barbell-arrow">→</span>
-                </div>
-                <div className="tx-barbell-end">
-                  <div className={`tx-barbell-val ${dir ? `dir-${dir}` : ""}`}>{fmtVal(o.current_value)}</div>
-                  <div className="tx-barbell-lbl">Now{o.unit ? ` · ${o.unit}` : ""}</div>
-                </div>
-              </div>
+              <div className="oc-empty" style={{ marginTop: 12 }}>No numeric reading available yet. <a href="/upload">Log a test →</a></div>
             )}
 
             {recs.length > 1 && (

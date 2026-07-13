@@ -93,7 +93,7 @@ export interface ExploratoryInsight {
 // one terminal DiscoveryDecision, so a run's log answers "why was this kept/dropped".
 
 /** Which layer of the reduce decided a proposal's fate. */
-export type DecisionStage = "tier1_dedup" | "evaluator_gate" | "semantic_dedup";
+export type DecisionStage = "tier1_dedup" | "evaluator_gate" | "pair_dedup" | "semantic_dedup";
 
 /** One keep/drop decision for a single proposal — the "why" behind a discovery. */
 export interface DiscoveryDecision {

@@ -81,6 +81,44 @@ export function gateAndAttach(proposals: Proposal[], verdicts: Verdict[], decisi
   return out;
 }
 
+/** Coarse direction of a relation — so the pair-collapse never merges an "improves"
+ *  claim with a "worsens" one on the same entity pair. */
+type Direction = "beneficial" | "adverse" | "neutral";
+function directionBucket(relation: Proposal["relation"]): Direction {
+  if (relation === "may_improve") return "beneficial";
+  if (relation === "may_worsen" || relation === "interacts_with" || relation === "contraindicates" || relation === "caused_by") return "adverse";
+  return "neutral"; // related | monitors
+}
+
+/**
+ * Layer 3a (backstop): collapse items on the same entity-pair + direction bucket that the
+ * evaluator failed to unify under one claimKey (e.g. three Lupron→fibroid-shrinkage cards
+ * with different citations), keeping the strongest evidence/association. Distinct effects on
+ * different endpoints (Lupron→FSH vs →E2) have different pairKeys and are untouched. Runs
+ * BEFORE dedupSemantic, so it is non-terminal: it logs only its drops — survivors are given
+ * their terminal kept/dropped decision by the claimKey layer.
+ */
+export function dedupByPair(items: ScoredProposal[], decisions?: DiscoveryDecision[]): ScoredProposal[] {
+  const rank = (i: ScoredProposal) => EVIDENCE_RANK[i.adjustedEvidence] * 10 + ASSOC_RANK[i.association.strength];
+  const keyOf = (i: ScoredProposal) => `${pairKey(i.a, i.b)}#${directionBucket(i.relation)}`;
+  const best = new Map<string, ScoredProposal>();
+  for (const i of items) {
+    const k = keyOf(i);
+    const cur = best.get(k);
+    if (!cur || rank(i) > rank(cur)) best.set(k, i);
+  }
+  if (decisions) {
+    const winners = new Set(best.values());        // reference identity — one winner per key
+    for (const i of items) {
+      if (winners.has(i)) continue;                // survivor → decided by the later claimKey layer
+      const w = best.get(keyOf(i))!;
+      decisions.push(decisionOf(i, "pair_dedup", "dropped", "pair_duplicate",
+        { claimKey: i.claimKey, evidence: i.adjustedEvidence, detail: `collapsed into ${edgeKey(w.a, w.b, w.relation)}` }));
+    }
+  }
+  return [...best.values()];
+}
+
 /** Layer 3: collapse by claimKey (semantic crux), keeping the strongest evidence/association. */
 export function dedupSemantic(items: ScoredProposal[], decisions?: DiscoveryDecision[]): ScoredProposal[] {
   const best = new Map<string, ScoredProposal>();
@@ -154,8 +192,10 @@ export interface DiscoveryRunResult {
   bridged: number;
 }
 
-export async function runDiscovery(opts?: { mode?: "baseline" | "deep" }): Promise<DiscoveryRunResult> {
+export async function runDiscovery(opts?: { mode?: "baseline" | "deep"; forceClaude?: boolean }): Promise<DiscoveryRunResult> {
   const mode = opts?.mode ?? "baseline";
+  // "Use Claude Instead" path of the Gemini reauth CTA — skip Gemini for every call in the run.
+  const forceClaude = opts?.forceClaude === true;
   const generationId = uuid();
   if (!isLLMEnabled()) return { ok: false, reason: "No LLM provider configured", generationId, proposed: 0, kept: 0, dropped: 0, pruned: 0, bridged: 0 };
 
@@ -190,7 +230,7 @@ export async function runDiscovery(opts?: { mode?: "baseline" | "deep" }): Promi
   };
 
   // MAP — parallel grounded research; a failed/empty lens is tolerated.
-  const settled = await Promise.allSettled(lensesFor(mode).map(l => researchOneLens(graph, l, trace)));
+  const settled = await Promise.allSettled(lensesFor(mode).map(l => researchOneLens(graph, l, trace, forceClaude)));
   const proposals: Proposal[] = [];
   let authError: GeminiAuthError | null = null;
   for (const s of settled) {
@@ -208,8 +248,8 @@ export async function runDiscovery(opts?: { mode?: "baseline" | "deep" }): Promi
   let bridged = 0;
   if (proposals.length > 0) {
     const survivors = suppressByTier1(proposals, tier1, decisions);
-    const verdicts = survivors.length > 0 ? await evaluateProposals(graph, survivors, trace) : [];
-    const deduped = dedupSemantic(gateAndAttach(survivors, verdicts, decisions), decisions);
+    const verdicts = survivors.length > 0 ? await evaluateProposals(graph, survivors, trace, forceClaude) : [];
+    const deduped = dedupSemantic(dedupByPair(gateAndAttach(survivors, verdicts, decisions), decisions), decisions);
 
     const catalogById = new Map(treatmentProj.map(t => [t.id, t.catalogId] as const));
     for (const item of deduped) {

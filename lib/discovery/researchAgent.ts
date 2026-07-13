@@ -61,7 +61,7 @@ export function coerceProposals(parsed: unknown): Proposal[] {
   return out;
 }
 
-const RESEARCH_MAX_TOKENS = 8192;
+const RESEARCH_MAX_TOKENS = 16384;
 
 /**
  * One grounded research pass for a single lens. The shared RESEARCH_PROMPT is the
@@ -76,6 +76,7 @@ export async function researchOneLens(
   graph: Record<string, unknown>,
   lens: DiscoveryLens,
   trace?: { generationId: string },
+  forceClaude?: boolean,
 ): Promise<Proposal[]> {
   const systemPrompt = resolveResearchPrompt();
   const userMessage = JSON.stringify({ focus: lens.focus, ...graph });
@@ -83,8 +84,8 @@ export async function researchOneLens(
   let raw: string;
   try {
     raw = await callLLM(systemPrompt, userMessage, {
-      useSearch: true, schema: RESEARCH_SCHEMA, maxTokens: RESEARCH_MAX_TOKENS,
-      onMetrics: m => { metrics = m; },
+      useSearch: true, schema: RESEARCH_SCHEMA, maxTokens: RESEARCH_MAX_TOKENS, thinking: "low",
+      forceClaude, onMetrics: m => { metrics = m; },
     });
   } catch (err) {
     if (trace) writeFailureTrace(

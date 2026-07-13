@@ -33,17 +33,33 @@ A diagnostic tool. A replacement for your doctor. A reason to spiral at 2am abou
 
 ## What's in the App
 
-**Biomarker Overview** — filterable grid across 8 clinical categories (Heart, Metabolic, Blood/CBC, Hormones, etc.), each marker showing current status, last value, and recheck reminder. Filterable by category, status, and free text.
+**Biomarker Overview** — filterable grid across clinical categories (Heart, Metabolic, Blood/CBC, Hormones, Imaging, and more), each marker showing current status, last value, and a recheck stamp once a reading goes stale. Filterable by category, status, and free text. Categories and markers are themselves editable, so the library grows with your labs instead of being capped by a fixed taxonomy.
 
 **AI Insights** — cross-biomarker insights synthesized by the 6-stage LLM pipeline after each upload, grouped by clinical theme (hormones, metabolic, cardiovascular, etc.). Each insight includes a storyline, competing explanations, an action ladder, and a retest recommendation. A Judge stage produces a per-insight confidence chip (low / moderate / high) so you can see how much weight to put on each finding. See [LLM Orchestration](#llm-orchestration--ai-pipeline) for how it works.
 
 **Fertility Tracker** — dedicated module for tracking IVF cycles: stimulation protocols, retrieval outcomes (eggs retrieved, mature, fertilized, blastocysts), medication doses, and costs. Hormone readings from each cycle phase are evaluated against IVF-specific reference ranges rather than standard population norms.
 
-**Health Chapters** — the evolved form of Life Events. Structured records for conditions (chronic/acute), infections (with culture and antibiotic sensitivity), musculoskeletal issues, allergies, reproductive health, and personal health goals. Each chapter tracks episodes, links to relevant biomarkers and treatments, and feeds the clinical context layer that personalizes insights. Life events (medications, supplements, surgeries, conditions) are still logged here and render as bracket overlays on trend charts, so you can visually correlate a result spike with a life event without leaving the chart.
+**Health Chapters** — the evolved form of Life Events. Structured records for conditions (chronic/acute), infections, musculoskeletal issues, allergies, reproductive health, and personal health goals. Each chapter tracks episodes, links to relevant biomarkers and treatments, and feeds the clinical context layer that personalizes insights. Life events (medications, supplements, surgeries, conditions) are still logged here and render as bracket overlays on trend charts, so you can visually correlate a result spike with a life event without leaving the chart.
+
+Infections go deeper than a label: NüHealth extracts the cultured organism and the full per-antibiotic sensitivity panel from a lab report, renders it with colour-coded S/I/R chips, and **feeds the resistance profile back into the interaction engine** — so if you're later prescribed an antibiotic your own culture tested resistant to, the app tells you before you take it.
+
+**Imaging & Scan Findings** — structural markers are first-class biomarkers, not attachments. Endometrial thickness, uterine and ovarian volume, fibroids, and endometrioma are extracted from ultrasound reports and tracked *per lesion* — so an individual fibroid gets its own trend line, and "is it growing?" becomes a chart instead of a memory exercise.
 
 **Treatments & Immunizations** — a unified catalog covering medications, injections, supplements, vaccines, procedures, and physio. Active and past sections, treatment groups (stacks), and outcome monitoring that tracks before/after biomarker changes per treatment. Immunizations are integrated here: vaccine records, CDC/ACIP schedule reminders, and serology-aware immunity status (titer results cross-checked against dose history). An interaction and contraindication engine surfaces personalized warnings based on your own conditions, allergies, and active treatments — not generic population flags.
 
-**Biomarker CMS** — full CRUD interface for the biomarker library: clinical descriptions, reference ranges, cycle-phase specificity, units. Curators can update medical copy without touching code or triggering a deploy.
+**Treatment Explorer** — research a treatment *before* it touches your record. A "Just exploring" mode on the add-treatment form runs a candidate against your own conditions, active treatments, and current biomarker values: deterministic safety checks (interaction rules, dose vs. published upper limits, how fresh the relevant labs are) return instantly, while a background research-then-evaluate AI pipeline produces a cited "what to watch out for" report — interactions with what you already take, biomarkers to baseline or recheck, symptoms that would matter, and questions to bring to your doctor, each with a confidence level and source links. Candidates live in a separate "Treatments you're considering" band and are never mixed into your record until you explicitly add them.
+
+**Personalized Dosage** — "is this dose right *for me*?" is a different question from "what does the label say", and it's the one the app answers. Dose guidance is computed against your sex, age and life stage, your latest biomarker values, active conditions and treatments, goals, and logged side effects. A dose number-line puts the well-documented range, your RDA, the published upper limit, and your actual dose on a single axis — and turns red when you're over it. It handles the cases that break naive dosing tables: magnesium, where the tolerable upper limit sits *below* the RDA, and compounds like creatine that have no RDA at all.
+
+**Doctor Prep Packet** — a printable one-page clinical handoff: your top patterns, an out-of-range table, notable trend changes, active symptoms, everything you're currently taking, and a prioritized list of questions to ask. The thing you actually wish you'd had in the room.
+
+**Reference Libraries** — five curated libraries back the whole app: Biomarkers, Medications & Injections, Supplements, Procedures & Therapy, and Vaccines. Each holds the clinical copy — indications, dosing guidelines, interactions, contraindications, side effects, monitoring — editable without touching code or triggering a deploy.
+
+They're populated by an **AI-drafts → human-approves** pipeline: an LLM drafts the clinical content grounded via web search, and it lands *unreviewed*. Nothing unreviewed reaches the user or the interaction engine until a curator approves it. Approving a supplement entry auto-generates its interaction rules — which themselves land unreviewed, for a second pass. The model is a research assistant here, never the last word.
+
+**Supplement Product Import** — paste an iHerb, Amazon, or manufacturer URL into the add-supplement form and the server parses the page's Supplement Facts panel, capturing the *elemental* dose separately from the compound weight wherever the label distinguishes them — the difference between "Calcium Citrate 1200 mg" and how much calcium you're actually taking. Retailer bot-walls are handled by a tiered fetch (direct → server-side → label image), and anything prefilled this way is flagged as web-sourced so you double-check it.
+
+**Your Data, Portable** — records live in a SQLite file you own. A full JSON export dumps every table on demand, backups are one click, and the database automatically snapshots itself before any schema migration — where a *failed snapshot aborts the migration entirely*, because nothing should ever mutate data it couldn't back up first.
 
 **AI Eval & Traces** — configurable AI behavior (model overrides, trace logging toggle) plus a Traces tab showing the exact system prompt, LLM response, token counts, latency, cost estimates, and critic guardrail violations for every stage of every insights run. Provider identity (Gemini vs Claude) is captured per call. Observability built into the UI.
 
@@ -57,6 +73,8 @@ A diagnostic tool. A replacement for your doctor. A reason to spiral at 2am abou
 
 **Cycle-aware reference ranges for women.** Reproductive hormones (LH, FSH, Progesterone, Oestradiol, AMH) have phase-dependent norms. NüHealth uses Endocrine Society phase-specific bands, not a single flattened "female" average.
 
+**Freshness is a signal, not a timestamp.** Every biomarker carries a volatility class — CRP moves in weeks, AMH in years — so "recent" means something different per marker. Results are labelled *Current* or *Outdated* on that basis, and the AI is held to it: it **downgrades its own confidence when reasoning from stale markers, and refuses to correlate two markers whose timestamps aren't compatible.** A cholesterol reading from 2023 and a CRP from last week do not get to tell a story together.
+
 **Local-first privacy.** PII is scrubbed before any cloud call. Scanned PDFs clear a local model first; you approve before anything leaves your device. Records live in a SQLite file you own.
 
 **Immutable records.** Results lock after save. Re-uploads never overwrite past readings. Retroactive edits would just be lying to your future self.
@@ -65,29 +83,87 @@ A diagnostic tool. A replacement for your doctor. A reason to spiral at 2am abou
 
 **CMS-owned clinical copy.** All biomarker descriptions, reference ranges, and retest intervals live in the database and are editable via Settings → Library. No medical text is hardcoded — clinical copy can be updated without a code deploy.
 
-**Personalized dosage, with an honest coverage map.** "What's the optimal dose?" has no single answer — it's a function of the person, their current lab state, their intent, the regimen, interactions, and the form. Rather than pretend the dosage insight considers everything, we wrote down the *complete* factor space and graded ourselves against it, tracking each gap explicitly instead of quietly ignoring it. This is the taxonomy the dosage engine (`lib/treatmentDosageInsight.ts`) is measured against:
+**AI drafts, humans approve.** Every piece of generated clinical copy lands in a review queue before it can reach a user or fire a warning. The model is fast and well-read; it is not accountable. A person still signs off.
 
-| Group | Factor | Status |
-|---|---|---|
-| **Person (stable)** | Age, sex | ✅ have |
-| | Life stage (pregnancy, lactation, trimester, postpartum) | ⚠️ partial (phase) |
-| | Body weight / lean mass → mg/kg dosing (creatine, pediatric, vit D) | ❌ missing |
-| | Genotype (MTHFR→methylfolate, G6PD→iron/C caution, VDR) | ❌ future |
-| | Ethnicity / skin tone (vit D synthesis) | ❌ minor |
-| | Organ function (renal eGFR, hepatic) → clearance + safe ceiling | ❌ missing (overlaps conditions) |
-| **Current state (labs)** | Baseline blood level of the nutrient → repletion vs maintenance | ❌ missing — highest value, data exists |
-| | Companion markers (PTH + Ca for vit D, K for Mg) | ❌ missing |
-| **Intent** | Goal: prevention vs repletion vs maintenance vs therapeutic vs performance | ❌ missing as explicit axis |
-| **Regimen / PK** | Max absorption per dose | ✅ have |
-| | Timing, food/fat, splitting, time-to-effect | ✅ have (intake guidance) |
-| | Cumulative / chronic toxicity (vs per-dose) | ⚠️ partial |
-| **Interactions** | Nutrient antagonists / synergies | ✅ have |
-| | Drug-induced depletion raising the requirement | ❌ missing — this is literally why statin users need more CoQ10 |
-| | Nutrient ↔ drug dose interactions (vit K + warfarin) | ⚠️ partial (interaction rules) |
-| **Safety** | UL, per-context UL (renal lowers it) | ✅ have (per-row upper limit) |
-| **Form** | Elemental %, absorption quality, formulation | ✅ have (forms) |
+**An honest map of what isn't personalized yet.** "What's the optimal dose?" has no single answer — it's a function of the person, their current lab state, their intent, the regimen, interactions, and the form. Rather than let the dosage engine imply it considers all of that, we wrote down the *complete* factor space and graded ourselves against it.
 
-The highest-value gap is *baseline blood level of the nutrient* — the data already exists as tracked biomarkers, so wiring it flips the insight from generic ("the RDA is X") to personal ("your level is low → repletion dose, not maintenance"). Keeping this map current is how the feature stays honest about what it does and doesn't yet personalize. (Full version, with schema references: REQUIREMENTS.md §28.)
+Today it personalizes on **age and sex, life stage, max absorption per dose, timing and food/fat interactions, nutrient antagonists and synergies, upper limits, and formulation** (elemental percentage, absorption quality).
+
+It does **not** yet account for body weight (mg/kg dosing), organ function, genotype, or — the highest-value gap by a distance — **your baseline blood level of the nutrient itself.** That data already exists as tracked biomarkers, so wiring it flips the insight from generic ("the RDA is X") to personal ("your level is low → this is a repletion dose, not a maintenance one"). Writing the gap down, rather than quietly rounding up to "personalized", is how the feature stays honest. Full audited taxonomy: `REQUIREMENTS.md` §28.
+
+---
+
+## Architecture
+
+Single-process Next.js App Router app over a synchronous SQLite file. No ORM, no background job queue, no chart library, no external service other than the LLM provider — the entire product runs on the user's machine, and there are exactly four outbound network calls in the codebase.
+
+The load-bearing idea is the split inside `lib/`: **deterministic engines decide *what is true*, and the AI harness only decides *how to say it*.** Pattern detection, interaction rules, derived biomarkers, and reference-range resolution are plain TypeScript with zero LLM calls. The model is handed a pattern it did not choose and is not allowed to invent new ones.
+
+```mermaid
+flowchart LR
+    subgraph ui["UI — Next.js App Router"]
+        pages["Pages<br/>/ · /biomarkers · /trends · /insights<br/>/treatments · /health-chapters · /ivf"]
+        upload["Upload surfaces<br/>useDocumentExtraction hook<br/>PiiConsentGate · GeminiAuthPrompt"]
+        settings["Settings<br/>health-profile · library<br/>documents · data-ai + traces"]
+    end
+
+    subgraph api["API — app/api/** · ~95 route handlers"]
+        r_ingest["Ingest<br/>/upload · /extract<br/>/reports · /results"]
+        r_domain["Domain<br/>/treatments · /health-chapters<br/>/ivf · /vaccinations · /observations"]
+        r_cms["CMS<br/>/cms/biomarkers · /drug-library<br/>/supplement-library · /procedure-library"]
+        r_ai["AI<br/>/insights · /insights/discover<br/>/treatments/explore · /traces · /settings"]
+    end
+
+    subgraph lib["lib/ — domain logic, framework-free"]
+        extract["Ingest &amp; extraction<br/>extractDocument · privacy · piiScrubber<br/>piiVisionScan · pdfParser"]
+        engines["<b>Deterministic engines — ZERO LLM</b><br/>patterns · relationshipAxes · interactionEngine<br/>derivedBiomarkers · freshness · retestEngine"]
+        harness["<b>AI harness — see next diagram</b><br/>insights · discovery/* · treatmentExplorer<br/>drug / supplement / procedure LibraryEnrich"]
+        adapters["DB adapters<br/>db.ts · treatmentDb · healthChapterDb<br/>vaccineDb · discoveryDb · interactionDb"]
+    end
+
+    subgraph aip["LLM boundary + observability"]
+        provider["<b>lib/aiProvider.ts — the single LLM funnel</b><br/>callLLM · callLLMVision<br/>Gemini preferred → Claude fallback → 503"]
+        tracer["insightTracer + llmCost<br/>onMetrics fires on every call<br/>tokens · latency · provider · cost"]
+    end
+
+    subgraph store["Local storage — the entire product state"]
+        db[("data/biomarkers.db<br/>better-sqlite3 · synchronous<br/>schema v62 · user_version-gated migrations<br/>auto-snapshot before every migration")]
+        disk[("data/uploads/<br/>SHA-256 filenames · EXIF stripped<br/>original filenames never touch disk")]
+    end
+
+    subgraph ext["Model providers — the complete outbound list"]
+        gemini{{"Vertex AI — Gemini<br/>GOOGLE_CLOUD_PROJECT"}}
+        claude{{"Anthropic — Claude<br/>ANTHROPIC_API_KEY"}}
+        ollama{{"Ollama @ localhost:11434<br/>on-device — not egress"}}
+    end
+
+    pages --> r_domain
+    pages --> r_ai
+    upload --> r_ingest
+    settings --> r_cms
+    settings --> r_ai
+
+    r_ingest --> extract
+    r_domain --> engines
+    r_cms --> adapters
+    r_ai --> harness
+
+    engines --> harness
+    engines --> adapters
+    harness --> adapters
+    adapters --> db
+    extract --> disk
+    extract --> provider
+    harness --> provider
+
+    provider --> tracer
+    tracer --> db
+    provider --> gemini
+    provider -.->|"non-auth failure:<br/>quota · network · parse"| claude
+    extract -.->|"no cloud provider configured"| ollama
+```
+
+**Boundaries worth naming.** PII is scrubbed from text before any cloud call, and images hit a consent gate — a local vision model lists the fields it can see, and the user decides whether to send. `app_settings` is a singleton row holding every LLM prompt in the system, so prompts are edited in the UI rather than redeployed. The only non-LLM egress is the Treatment Explorer's product-URL import, which fetches a page the user explicitly pasted.
 
 ---
 
@@ -95,46 +171,104 @@ The highest-value gap is *baseline blood level of the nutrient* — the data alr
 
 ### Extraction Pipeline
 
-Converts a lab report PDF or image into structured biomarker values. Designed as a cost-optimized, privacy-preserving fallback chain:
+Converts a lab report PDF or image into structured biomarker values. **LLM-first for every input** — the deterministic parser is a fallback, not a first pass:
 
 ```
-Text PDF
-  └─► Stage 1: Deterministic regex parser (lib/pdfParser.ts)
-        Fast, zero cost, zero LLM calls. Handles Eurofins-format reports.
-        If ≥1 result found → return immediately (no LLM called).
-        ↓ (fallback: 0 results)
-  └─► Stage 2: Cloud LLM vision
-        [Your preferred LLM]
-        PII scrubbed from text before send.
-        ↓ (fallback: no cloud configured)
-  └─► Stage 3: Local Ollama (llama3.2)
-        Runs entirely on-device. No data leaves the machine.
+Any input (PDF, image, or pasted text) → lib/extractDocument.ts extractStructured()
+
+Pasted text / text PDF
+  └─► Stage 1: Cloud LLM  (Gemini → Claude)
+        PII scrubbed from the text before send (lib/piiScrubber.ts).
+        ↓ (fallback: LLM threw, unparseable, or returned 0 rows)
+  └─► Stage 2: Deterministic regex parser (lib/pdfParser.ts)
+        Zero cost, zero LLM calls. Handles Eurofins-format reports.
+        This is the ONLY path on which the regex parser runs.
 
 Scanned PDF / Image
-  └─► LLM Vision (Gemini → Claude → Ollama llama3.2-vision)
-        Local Ollama PII scan runs first. User consent gate before cloud send.
-        Regex parser is never used — images require vision, not text extraction.
+  └─► Consent gate FIRST (lib/piiVisionScan.ts, local Ollama vision)
+        Lists the PII it can see, or warns generically if it can't verify.
+        User decides whether to proceed. No silent cloud send.
+        ↓ (on consent)
+  └─► Cloud LLM vision on the ORIGINAL bytes  (Gemini → Claude)
+        No OCR anywhere in the pipeline — the model reads the pixels.
+        Regex parser is never reached; images have no text layer to parse.
+
+No cloud provider configured at all
+  └─► Local Ollama (llama3.2 / llama3.2-vision) — nothing leaves the machine.
 ```
 
 ### AI Insights Pipeline
 
 After results are saved, a 6-stage orchestration synthesizes clinical insights. Entry point: `lib/insights.ts`. See [docs/AI_PIPELINE.md](./docs/AI_PIPELINE.md) for full detail.
 
-**Stage 0 — PII scrub** (`lib/piiScrubber.ts`): Strips all patient-identifying fields before any data is sent to a cloud LLM. Runs unconditionally on every pipeline invocation.
+The harness is built around three rules: **the model narrates, it never detects** (candidate patterns come from deterministic code); **failure degrades, it doesn't cascade** (only two stages are fatal — everything downstream is best-effort and ships a partial result rather than nothing); and **confidence only ever goes down** (the critic and the judge can lower a claim's confidence, never raise it above what the detector's `baseStrength` allows).
 
-**Stage 1 — Per-pattern narrator:** A deterministic pattern detector (`lib/patterns.ts`) first identifies which clinical patterns are present in the data (e.g. `iron_depletion`, `thyroid_axis`, `pcos_androgen`). One LLM call per pattern, all running in parallel. The LLM narrates the pattern it was handed — it cannot invent new ones. Confidence is clamped post-parse to never exceed the detector's `baseStrength`.
+```mermaid
+flowchart TB
+    trigger["POST /api/reports — a report is saved"]
 
-**Stage 2 — Cross-system synthesizer:** Receives all Stage 1 narratives plus a biological relationship map (30+ axes, temporal compatibility matrix). Two parallel calls: one reasons across the full pattern set for cross-system signals (e.g. insulin resistance suppressing SHBG, amplifying androgen effect); the other produces deterministic mechanical readouts (correlations, guardrails, system navigation) and degrades gracefully if it fails.
+    subgraph pre["Pre-flight — deterministic, zero LLM calls"]
+        direction LR
+        ctx["buildClinicalContext — lib/patterns.ts<br/>results · ranges · cycle phase · symptoms<br/>profile · chapters · active treatments"]
+        det["<b>detectPatterns → N candidates</b><br/>detectGuardrails · computeActiveAxes<br/>spineConflictHints ← interactionEngine"]
+        ctx --> det
+    end
 
-**Stage 3 — Action planner** (single LLM call): Builds a prioritized action ladder per pattern: `doNow`, `discussWithDoctor`, `recheck`, `avoid`, `escalateIf`. Mandatory sweep of life events (don't re-recommend something the user is already taking) and conflict hints (contraindications).
+    subgraph insights["Tier-1 Insights — lib/insights.ts · synchronous"]
+        s1["<b>Stage 1 · Per-pattern narrator</b><br/>N PARALLEL calls — one per pattern<br/>narrates the pattern it was handed; cannot invent one<br/><i>fail-soft — a failed call drops only that pattern</i>"]
+        s2a["<b>Stage 2A · Cross-system synthesizer</b><br/>1 call — reasons across the whole pattern set<br/><b>FATAL — no output without it</b>"]
+        s3["<b>Stage 3 · Action planner</b><br/>1 call — doNow / discuss / recheck / avoid<br/><b>FATAL</b>"]
+        s2b["<b>Stage 2B · Mechanical readouts</b><br/>1 call — correlations · guardrails · nav<br/><i>fail-soft → EMPTY_DERIVED</i>"]
+        asm["assembleInsightOutput"]
+        s4["<b>Stage 4 · Clinical critic</b><br/>1 call — <i>best-effort</i><br/>returns CORRECTIONS ONLY, never new prose<br/>violations → insights_critic_log"]
+        s5["<b>Stage 5 · mergeByTheme</b><br/><b>DETERMINISTIC — zero LLM</b><br/>route to themes · dedup · rank · take top 6"]
+        s6["<b>Stage 6 · LLM judge</b><br/>1 call — <i>best-effort</i><br/>rubric + per-insight confidence chip<br/><b>DOWN-ONLY — never raises confidence</b>"]
 
-**Stage 4 — Clinical critic** (best-effort, never blocks): Validates the assembled output for guardrail violations: "root cause" language, diagnosis verbs ("you have X"), invented pattern IDs, confidence inflation, temporal consistency. Violations are logged; corrections are applied programmatically — no new LLM text enters the final output.
+        s1 --> s2a
+        s2a --> s3
+        s2a --> s2b
+        s3 --> asm
+        s2b --> asm
+        asm --> s4 --> s5 --> s6
+    end
 
-**Stage 5 — Theme merge** (deterministic, no LLM): Routes all narratives and insights into clinical themes (heart/circulation, metabolic, fertility, hormones, etc.), builds a `UnifiedInsight` per theme, scores by actionability + risk + user goals + data freshness, returns the top 6.
+    subgraph tier2["Tier-2 Discovery — lib/discovery/* · async"]
+        lenses["<b>MAP — parallel fan-out, NOT a ReAct loop</b><br/>4–5 research lenses · 1 grounded call each<br/>treatment↔biomarker · symptom↔chapter<br/>cross-system · safety · protective<br/>no scratchpad, no iteration, no tool loop"]
+        reduce["<b>REDUCE — 4 deterministic layers</b><br/>1 · suppressByTier1 — drop what patterns know<br/>2 · evaluateProposals — 1 LLM gate:<br/>grounded? register? value?<br/>3 · dedupByPair &nbsp; 4 · dedupSemantic<br/><i>every proposal gets one terminal decision</i>"]
+        lenses --> reduce
+    end
 
-**Stage 6 — LLM Judge** (best-effort, user-facing): Scores the assembled output against a rubric: coverage of detected patterns, clinical register safety (no diagnosis language, appropriate hedging), confidence calibration (are chips set appropriately for data quality?), and graceful sparsity (does it acknowledge what's missing?). Produces per-insight confidence chips (low / moderate / high) with a one-sentence rationale. The judge never raises confidence, only downgrades. Scores are stored for eval tracking.
+    provider["<b>lib/aiProvider.ts — every LLM call above goes through here</b><br/>Gemini → Claude fallback · JSON schema enforced on both<br/>onMetrics fires on every single call"]
+    traces[("llm_stage_traces + llm_trace_inputs<br/>prompt · response · tokens · latency<br/>cost · provider · generationId")]
+    out[("report_insights")]
+    expl[("exploratory_insights<br/>+ bridged interaction_rules")]
 
-**Tier 2 — Exploratory Discovery** (separate async pipeline): Runs after the main report saves. Five research lenses (treatment↔biomarker, symptom↔chapter, cross-system, safety, protective/longevity) generate hypothesis-grade connections grounded by an evaluator gate. Results blend into the Insights page as a non-blocking secondary band, clearly distinguished from pattern-confirmed findings.
+    trigger --> ctx
+    trigger -.->|"fireDiscovery — non-blocking"| lenses
+    det -->|"N = 0 → empty output, exit clean"| out
+    det --> s1
+    s6 --> out
+    reduce --> expl
+    expl -.->|"blendExploratory at READ time —<br/>'Worth exploring' band, never a severity"| out
+
+    insights -.-> provider
+    tier2 -.-> provider
+    provider --> traces
+```
+
+Two things the diagram is deliberately blunt about. **Tier-2 discovery is a parallel fan-out, not an agentic loop** — each lens makes exactly one search-grounded call with no scratchpad, no iteration counter, and no termination condition; the intelligence lives in the deterministic 4-layer reduce that follows, where an ungrounded or diagnosis-flavoured proposal is dropped rather than softened. And **Stage 5 is where the LLM stops** — theme merge, ranking, and the top-6 cut are plain code, so the shape of what a user finally reads is not a model decision.
+
+Every prompt in both pipelines is CMS-editable (`resolve*Prompt()` reads an `app_settings` override, falling back to the built-in default), and the same prompts, responses, and token counts are readable back in Settings → Data & AI → Traces.
+
+The load-bearing design choice is that **the LLM never decides what's true — only how to say it:**
+
+- A **deterministic pattern detector** — not a model — decides which clinical patterns are present in your data. The LLM is handed a pattern and asked to narrate it. It cannot invent one, and its confidence is clamped so it can never exceed the detector's own.
+- A **cross-system synthesizer** reasons across the full pattern set for connections a single-panel read would miss (insulin resistance suppressing SHBG, amplifying androgen effect), against a map of biological axes and a temporal-compatibility matrix.
+- An **action planner** builds a prioritized ladder — do now, discuss with your doctor, recheck, avoid, escalate if — sweeping your life events so it never recommends something you're already taking.
+- A **clinical critic** scans the assembled output for guardrail violations: diagnosis verbs ("you have X"), root-cause language, confidence inflation, invented patterns. Violations are corrected programmatically — no new model text enters the final output.
+- A **judge** scores the result against a rubric and sets the per-insight confidence chip. It is only ever permitted to downgrade.
+
+Full stage-by-stage contracts, prompt shapes, and guardrail rules: **[docs/AI_PIPELINE.md](./docs/AI_PIPELINE.md)**.
 
 ### Eval & Observability
 
@@ -171,12 +305,17 @@ Cycle-phase ranges for reproductive hormones are specifically grounded in the En
 - ✅ **Immunization tracking** — vaccine records, CDC/ACIP schedule reminders, serology-aware immunity status (titer cross-check), certificate PDF extraction, and contraindication rules — fully integrated into the Treatments module.
 - ✅ **AI Insights pipeline rethink & refactor** — redesigned from a 5-stage to a 6-stage pipeline with a deterministic pattern detector seeding all LLM calls, a Judge stage for confidence calibration, a parallel cross-system synthesizer, and a Tier-2 Exploratory Discovery layer. Structured JSON outputs for every stage. Full trace observability baked into the UI.
 - ✅ **Eval & Observability** — Traces tab in Settings showing token counts, latency, model fallback, cost estimates, critic violation log, and per-stage prompt + response (gated by user setting).
+- ✅ **Treatment Explorer** — pre-start safety research for candidate treatments. Instant rule-based checks plus a background research → evaluator AI pipeline (grounded citations, per-item confidence, an independent review pass that drops unsupported claims). Explored candidates are kept structurally separate from the health record, with a one-click path to add one once you've decided.
+- ✅ **Personalized dosage engine** — predicate-based dose guidelines matched against your live clinical context, a dose number-line chart, and an explicitly tracked coverage map of what it does and doesn't yet personalize.
+- ✅ **Medication & Procedure libraries** — a drug library (indications, drug–drug interactions, boxed warnings, renal/hepatic dosing) and a procedure/therapy library, both behind the AI-drafts → human-approves review gate.
 
 ### Up Next
 
 - **Apple Health integration** — cross-reference wearable data (HRV, resting HR, sleep stages, steps) with lab trends to find correlations
+- **Baseline-aware dosing** — close the highest-value gap in the coverage map above: use your own tracked nutrient levels to tell a repletion dose apart from a maintenance one
 - **Agentic research assistant** — user-approved tool calls that look up a biomarker in PubMed, retrieve relevant abstracts, and generate a cited intervention summary. Architecture: Claude Agent SDK + MCP tools. *(Exploratory Discovery tier is shipped; live PubMed retrieval is the remaining piece.)*
 - **Eval dashboard** — extraction accuracy metrics by lab format (Eurofins, Quest, LabCorp), confidence calibration over time, CSV audit export. *(Traces tab is shipped; structured accuracy benchmarking is next.)*
+- **Scheduled backups** — on-demand backup and automatic pre-migration snapshots ship today; unattended periodic backup is not yet wired.
 
 ---
 
@@ -221,7 +360,6 @@ Open `http://localhost:3000`. The SQLite database is created automatically on fi
 |---|---|
 | [docs/AI_PIPELINE.md](./docs/AI_PIPELINE.md) | Deep-dive: all 6 insight stages, prompt contracts, guardrails, eval gaps |
 | [docs/API.md](./docs/API.md) | API reference for all endpoints |
-| [docs/TESTING.md](./docs/TESTING.md) | Manual QA checklist |
 
 ---
 

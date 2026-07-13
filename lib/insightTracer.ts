@@ -15,9 +15,12 @@ export interface TraceOptions {
   reportId: string | null;
   /** Insights pipeline stages are numeric (1–4); other LLM calls use a string label
    *  (e.g. "vaccine_extraction" — Sprint 24-V; "judge" — Stage 6, Workstream C;
-   *  "discovery_research"/"discovery_evaluator" — Tier-2 discovery agents, Workstream G)
+   *  "discovery_research"/"discovery_evaluator" — Tier-2 discovery agents, Workstream G;
+   *  "treatment_explorer_research"/"treatment_explorer_evaluator" — Treatment Explorer)
    *  stored in the same `stage` column. */
-  stage: 1 | 2 | 3 | 4 | "vaccine_extraction" | "judge" | "discovery_research" | "discovery_evaluator";
+  stage: 1 | 2 | 3 | 4 | "vaccine_extraction" | "judge" | "discovery_research" | "discovery_evaluator"
+    | "treatment_explorer_research" | "treatment_explorer_evaluator"
+    | "drug_library_enrich" | "procedure_library_enrich";
   patternId?: string;
   systemPrompt: string;
   userMessage: string;

@@ -47,7 +47,7 @@ export function coerceVerdicts(parsed: unknown): Verdict[] {
   return out;
 }
 
-const EVALUATOR_MAX_TOKENS = 8192;
+const EVALUATOR_MAX_TOKENS = 16384;
 
 /**
  * Independent evaluator gate over the merged, deduped proposal set (fresh context).
@@ -61,6 +61,7 @@ export async function evaluateProposals(
   graph: Record<string, unknown>,
   proposals: Proposal[],
   trace?: { generationId: string },
+  forceClaude?: boolean,
 ): Promise<Verdict[]> {
   if (proposals.length === 0) return [];
   const systemPrompt = resolveEvaluatorPrompt();
@@ -69,8 +70,8 @@ export async function evaluateProposals(
   let raw: string;
   try {
     raw = await callLLM(systemPrompt, userMessage, {
-      schema: EVALUATOR_SCHEMA, maxTokens: EVALUATOR_MAX_TOKENS,
-      onMetrics: m => { metrics = m; },
+      schema: EVALUATOR_SCHEMA, maxTokens: EVALUATOR_MAX_TOKENS, thinking: "low",
+      forceClaude, onMetrics: m => { metrics = m; },
     });
   } catch (err) {
     if (trace) writeFailureTrace(

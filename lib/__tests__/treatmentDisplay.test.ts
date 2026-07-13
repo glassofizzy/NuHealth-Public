@@ -35,8 +35,8 @@ describe("deriveDisplay", () => {
     expect(d.label).toBe("Cancelled");
   });
 
-  it("T-DISP-06: planned/paused → current, borderline tone", () => {
-    expect(deriveDisplay({ status: "planned", end_date: null }).current).toBe(true);
+  it("T-DISP-06: paused → current, borderline tone", () => {
+    expect(deriveDisplay({ status: "paused", end_date: null }).current).toBe(true);
     expect(deriveDisplay({ status: "paused", end_date: null }).toneClass).toBe("status-borderline");
   });
 

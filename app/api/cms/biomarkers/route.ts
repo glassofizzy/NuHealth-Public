@@ -1,10 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getDisplayBiomarkers, getBiomarkersByCategory, createBiomarker } from "@/lib/db";
-import { DERIVED_OUTPUT_IDS } from "@/lib/derivedBiomarkers";
-
-const derivedIds = new Set(DERIVED_OUTPUT_IDS);
+import { getDerivedOutputIds } from "@/lib/derivedBiomarkers";
 
 function withDerivedFlag<T extends { id: string }>(rows: T[]) {
+  const derivedIds = new Set(getDerivedOutputIds());
   return rows.map(b => ({ ...b, is_derived: derivedIds.has(b.id) }));
 }
 

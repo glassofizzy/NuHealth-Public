@@ -10,8 +10,15 @@
  * provider is configured, or when forceClaude is true but Claude is absent).
  */
 
-import { describe, it, expect, afterEach } from "vitest";
-import { GeminiAuthError, isAuthError, isClaudeEnabled, isGeminiEnabled } from "../aiProvider";
+import { describe, it, expect, afterEach, vi } from "vitest";
+import { GeminiAuthError, isAuthError, isClaudeEnabled, isGeminiEnabled, verifyGeminiAuth } from "../aiProvider";
+
+// verifyGeminiAuth dynamically imports google-auth-library — intercept it so the
+// preflight tests below never touch the network.
+const { mockGetAccessToken } = vi.hoisted(() => ({ mockGetAccessToken: vi.fn() }));
+vi.mock("google-auth-library", () => ({
+  GoogleAuth: class { getAccessToken = mockGetAccessToken; },
+}));
 
 // ── isAuthError classification ───────────────────────────────────────────────
 //
@@ -125,6 +132,62 @@ describe("isGeminiEnabled", () => {
   it("returns false for empty string", () => {
     process.env.GOOGLE_CLOUD_PROJECT = "";
     expect(isGeminiEnabled()).toBe(false);
+  });
+});
+
+// ── verifyGeminiAuth preflight ───────────────────────────────────────────────
+//
+// The ADC preflight lets a route learn "Gemini would fail on auth" BEFORE firing a
+// background run (fireDiscovery on treatment add) whose GeminiAuthError nobody
+// would see. "auth" → the route returns { geminiAuthError, claudeAvailable } and
+// the client shows the reauth CTA; "unknown" → proceed as normal (never block a
+// treatment add on a transient network hiccup).
+
+describe("verifyGeminiAuth", () => {
+  const _proj = process.env.GOOGLE_CLOUD_PROJECT;
+  afterEach(() => {
+    _proj !== undefined
+      ? (process.env.GOOGLE_CLOUD_PROJECT = _proj)
+      : delete process.env.GOOGLE_CLOUD_PROJECT;
+    mockGetAccessToken.mockReset();
+  });
+
+  it("returns 'unknown' when Gemini is not configured (nothing to preflight)", async () => {
+    delete process.env.GOOGLE_CLOUD_PROJECT;
+    expect(await verifyGeminiAuth()).toBe("unknown");
+    expect(mockGetAccessToken).not.toHaveBeenCalled();
+  });
+
+  it("returns 'ok' when a token is issued", async () => {
+    process.env.GOOGLE_CLOUD_PROJECT = "test-project";
+    mockGetAccessToken.mockResolvedValue("ya29.token");
+    expect(await verifyGeminiAuth()).toBe("ok");
+  });
+
+  it("returns 'auth' when the grant is rejected (invalid_rapt)", async () => {
+    process.env.GOOGLE_CLOUD_PROJECT = "test-project";
+    mockGetAccessToken.mockRejectedValue(
+      new Error('{"error":"invalid_grant","error_description":"reauth related error (invalid_rapt)"}'),
+    );
+    expect(await verifyGeminiAuth()).toBe("auth");
+  });
+
+  it("returns 'auth' when no token comes back", async () => {
+    process.env.GOOGLE_CLOUD_PROJECT = "test-project";
+    mockGetAccessToken.mockResolvedValue(null);
+    expect(await verifyGeminiAuth()).toBe("auth");
+  });
+
+  it("returns 'unknown' on a non-auth failure", async () => {
+    process.env.GOOGLE_CLOUD_PROJECT = "test-project";
+    mockGetAccessToken.mockRejectedValue(new Error("socket hang up"));
+    expect(await verifyGeminiAuth()).toBe("unknown");
+  });
+
+  it("returns 'unknown' when the token fetch exceeds the timeout", async () => {
+    process.env.GOOGLE_CLOUD_PROJECT = "test-project";
+    mockGetAccessToken.mockImplementation(() => new Promise(() => {})); // never settles
+    expect(await verifyGeminiAuth(30)).toBe("unknown");
   });
 });
 

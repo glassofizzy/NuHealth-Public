@@ -12,6 +12,7 @@ function withCost(t: TraceRow): TraceListRow {
       outputTokens: t.output_tokens,
       cacheReadTokens: t.cache_read_tokens,
       cacheWriteTokens: t.cache_write_tokens,
+      reasoningTokens: t.reasoning_tokens,
     }),
   };
 }

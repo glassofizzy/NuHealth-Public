@@ -2,16 +2,15 @@
 import { useState, useEffect, useMemo, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { ChapterIcon } from "@/components/ui/ChapterIcon";
-import { LinkEditor } from "@/components/ui/LinkEditor";
-import { ObservationLogEditor } from "@/components/ui/ObservationLog";
-import { Accordion } from "@/components/ui/Accordion";
-import { hasAttention, AttentionPill, InteractionBanners } from "@/components/ui/InteractionFlags";
+import { ChapterTonalDrawer } from "@/components/health/ChapterTonalDrawer";
+import { hasAttention, AttentionPill } from "@/components/ui/InteractionFlags";
 import { useDrawerUrl } from "@/lib/useDrawerUrl";
 import {
   CHAPTER_CATEGORIES, CHAPTER_DOMAINS, CHAPTER_STATUSES,
   deriveChapterDisplay, chapterStatusLabel,
   type ChapterView, type ChapterDomain, type ChapterStatus,
 } from "@/lib/healthChapterTypes";
+import type { TreatmentView } from "@/lib/treatmentTypes";
 
 interface ApiResponse { chapters: ChapterView[] }
 
@@ -145,138 +144,6 @@ function AddChapterModal({ fixedParent, onAdd, onClose }: {
   );
 }
 
-// ── Detail drawer ─────────────────────────────────────────────────────────────
-function ChapterDrawer({ c, bioOpts, treatmentOpts, onClose, onSave, onDelete, onResolve, onAddEpisode, onOpenEpisode, onChanged }: {
-  c: ChapterView; bioOpts: { id: string; label: string }[]; treatmentOpts: { id: string; label: string }[];
-  onClose: () => void; onSave: (patch: Record<string, unknown>) => void | Promise<void>;
-  onDelete: () => void; onResolve: () => void; onAddEpisode: () => void; onOpenEpisode: (id: string) => void; onChanged: () => void;
-}) {
-  const [f, setF] = useState({
-    label: c.label, status: c.status, subtype: c.subtype ?? "", severity: c.severity ?? "",
-    provider: c.provider ?? "", start_date: c.start_date ?? "", end_date: c.end_date ?? "", notes: c.notes ?? "",
-    allergen: c.allergy?.allergen ?? "", reaction_type: (c.allergy?.reaction_type ?? "") as "" | "IgE" | "intolerance",
-  });
-  const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF(prev => ({ ...prev, [k]: v }));
-  const d = deriveChapterDisplay(c);
-  const [saved, setSaved] = useState<"idle" | "saving" | "saved">("idle");
-  const doSave = async () => {
-    setSaved("saving");
-    const orNull = (v: string) => v || null;
-    const patch: Record<string, unknown> = {
-      label: f.label.trim() || c.label, status: f.status, subtype: orNull(f.subtype), severity: orNull(f.severity),
-      provider: orNull(f.provider), start_date: orNull(f.start_date), end_date: orNull(f.end_date), notes: orNull(f.notes),
-    };
-    if (c.domain === "allergy") { patch.allergen = orNull(f.allergen); patch.reaction_type = f.reaction_type || null; }
-    await onSave(patch);
-    setSaved("saved"); setTimeout(() => setSaved("idle"), 1600);
-  };
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
-
-  return (
-    <>
-      <div className="drawer-backdrop" onClick={onClose} />
-      <aside className="drawer" style={{ width: 460 }}>
-        <div className="drawer-head">
-          <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-            <span className="tx-ico" style={{ color: "var(--ink-2)" }}><ChapterIcon domain={c.domain} size={18} /></span>
-            <span className="vax-type-tag">{DOMAIN_LABEL[c.domain]}</span>
-            <span className={`status-pill ${d.toneClass}`}>{d.label}</span>
-          </div>
-          <button className="drawer-close" onClick={onClose} aria-label="Close">✕</button>
-        </div>
-        <div className="drawer-content" style={{ padding: "24px 28px" }}>
-          {/* Editable name — saved with the rest of the form via "Save changes". */}
-          <input className="drawer-title-input" style={{ margin: "0 0 16px" }} aria-label="Name"
-            value={f.label} onChange={(e) => set("label", e.target.value)} />
-          <InteractionBanners flags={c.flags} selfType="health_chapter" selfId={c.id} />
-
-          <div className="vax-form-grid">
-            <Field label="Status">
-              <select className="vax-input" value={f.status} onChange={(e) => set("status", e.target.value as ChapterStatus)}>
-                {CHAPTER_STATUSES.map(s => <option key={s} value={s}>{chapterStatusLabel(s)}</option>)}
-              </select>
-            </Field>
-            <Field label="Sub-type"><input className="vax-input" value={f.subtype} onChange={(e) => set("subtype", e.target.value)} /></Field>
-            <Field label="Severity"><input className="vax-input" value={f.severity} onChange={(e) => set("severity", e.target.value)} /></Field>
-            <Field label="Care provider"><input className="vax-input" value={f.provider} onChange={(e) => set("provider", e.target.value)} /></Field>
-            <Field label="Onset date"><input type="date" className="vax-input" value={f.start_date} onChange={(e) => set("start_date", e.target.value)} /></Field>
-            <Field label="Resolution date"><input type="date" className="vax-input" value={f.end_date} onChange={(e) => set("end_date", e.target.value)} /></Field>
-            {c.domain === "allergy" && (<>
-              <Field label="Allergen"><input className="vax-input" value={f.allergen} onChange={(e) => set("allergen", e.target.value)} /></Field>
-              <Field label="Reaction type">
-                <select className="vax-input" value={f.reaction_type} onChange={(e) => set("reaction_type", e.target.value as "" | "IgE" | "intolerance")}>
-                  <option value="">—</option><option value="IgE">IgE (allergy)</option><option value="intolerance">Intolerance</option>
-                </select>
-              </Field>
-            </>)}
-          </div>
-          <div style={{ marginTop: 16 }}>
-            <Field label="Notes"><textarea className="vax-input" rows={3} value={f.notes} onChange={(e) => set("notes", e.target.value)} /></Field>
-          </div>
-
-          {(c.domain === "infection" || c.domain === "condition") && (
-            <div style={{ marginTop: 22 }}>
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 10 }}>
-                <div className="label">Episodes · {c.episodes.length}</div>
-                <button className="pill-btn ghost" onClick={onAddEpisode}>+ Episode</button>
-              </div>
-              {c.episodes.map(e => {
-                const ed = deriveChapterDisplay(e);
-                return (
-                  <div key={e.id} className="tx-row" style={{ marginBottom: 6 }} role="button" tabIndex={0}
-                    onClick={() => onOpenEpisode(e.id)} onKeyDown={(k) => { if (k.key === "Enter") onOpenEpisode(e.id); }}>
-                    <span className="tx-ico"><ChapterIcon domain={e.domain} size={15} /></span>
-                    <span className="tx-row-name">{e.label}</span>
-                    <span className="tx-row-freq">{e.start_date ? fmtDate(e.start_date) : ""}</span>
-                    <span />
-                    <span className={`status-pill ${ed.toneClass}`}>{ed.label}</span>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-
-          {c.domain === "infection" && c.infection?.culture && (
-            <div style={{ marginTop: 22 }}>
-              <div className="label" style={{ marginBottom: 6 }}>Microbiology &amp; antibiotic sensitivity</div>
-              <div className="vax-row-detail" style={{ marginBottom: 8 }}>
-                {c.infection.culture.organism_name ?? "Organism"} · {c.infection.culture.specimen_type} · {c.infection.culture.growth_result}
-              </div>
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-                {c.infection.sensitivities.map((s, i) => (
-                  <span key={i} className={`status-pill ${s.sensitivity_class === "S" ? "status-optimal" : s.sensitivity_class === "R" ? "status-atrisk" : "status-borderline"}`}>
-                    {s.antibiotic} · {s.sensitivity_class}
-                  </span>
-                ))}
-              </div>
-            </div>
-          )}
-
-          <Accordion title="Linked biomarkers & treatments" defaultOpen>
-            <LinkEditor entityType="health_chapter" entityId={c.id} links={c.links ?? []} onChanged={onChanged}
-              groups={[
-                { key: "bio", label: "Monitored biomarkers", addLabel: "+ Link biomarker", otherType: "biomarker", relation: "monitors", entityIsSource: true, options: bioOpts },
-                { key: "tx", label: "Treatments", addLabel: "+ Link treatment", otherType: "treatment_record", relation: "treats", entityIsSource: false, options: treatmentOpts },
-              ]} />
-          </Accordion>
-          <ObservationLogEditor subjectType="health_chapter" subjectId={c.id} logs={c.logs ?? []}
-            label="Symptoms & notes" addLabel="+ Log symptom / note" defaultKind="symptom" onChanged={onChanged} />
-          <div style={{ display: "flex", gap: 8, marginTop: 24, flexWrap: "wrap" }}>
-            <button className="pill-btn" disabled={saved === "saving"} onClick={doSave}>{saved === "saving" ? "Saving…" : saved === "saved" ? "Saved ✓" : "Save changes"}</button>
-            {d.current && <button className="pill-btn ghost" onClick={onResolve}>Mark resolved</button>}
-            <button className="pill-btn ghost" style={{ marginLeft: "auto", color: "var(--c-atrisk)" }} onClick={onDelete}>Delete</button>
-          </div>
-        </div>
-      </aside>
-    </>
-  );
-}
-
 // ── Section: category sub-headers + rows ──────────────────────────────────────
 function ChapterSection({ title, count, chapters, onOpen }: {
   title: string; count: number; chapters: ChapterView[]; onOpen: (c: ChapterView) => void;
@@ -325,9 +192,14 @@ export default function HealthChaptersClient({ initialDetailId = null }: { initi
 
   const [bioOpts, setBioOpts] = useState<{ id: string; label: string }[]>([]);
   const [treatmentOpts, setTreatmentOpts] = useState<{ id: string; label: string }[]>([]);
+  const [treatmentViews, setTreatmentViews] = useState<TreatmentView[]>([]);
   useEffect(() => {
     fetch("/api/biomarkers").then(r => r.json()).then(j => setBioOpts((j.biomarkers ?? []).map((b: { id: string; name: string }) => ({ id: b.id, label: b.name }))));
-    fetch("/api/treatments").then(r => r.json()).then(j => setTreatmentOpts((j.treatments ?? []).map((t: { id: string; label: string }) => ({ id: t.id, label: t.label }))));
+    fetch("/api/treatments").then(r => r.json()).then(j => {
+      const treatments = (j.treatments ?? []) as TreatmentView[];
+      setTreatmentViews(treatments);
+      setTreatmentOpts(treatments.map(t => ({ id: t.id, label: t.label })));
+    });
   }, []);
 
   // Flat lookup includes episodes so a child can open in the drawer.
@@ -397,10 +269,13 @@ export default function HealthChaptersClient({ initialDetailId = null }: { initi
 
       {adding.open && <AddChapterModal fixedParent={adding.parent} onAdd={addChapter} onClose={() => setAdding({ open: false })} />}
       {detail && (
-        <ChapterDrawer
+        <ChapterTonalDrawer
+          key={detail.id}
           c={detail}
+          chapters={chapters}
           bioOpts={bioOpts}
           treatmentOpts={treatmentOpts}
+          treatmentViews={treatmentViews}
           onChanged={load}
           onClose={closeDetail}
           onSave={(patch) => patchChapter(detail.id, patch)}

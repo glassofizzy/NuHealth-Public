@@ -13,6 +13,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ generat
       outputTokens: t.output_tokens,
       cacheReadTokens: t.cache_read_tokens,
       cacheWriteTokens: t.cache_write_tokens,
+      reasoningTokens: t.reasoning_tokens,
     }),
   }));
   return NextResponse.json(rows);

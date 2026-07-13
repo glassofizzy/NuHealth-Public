@@ -140,6 +140,16 @@ function createCatalog(type: string, name: string, klass: string | null): string
 }
 
 /**
+ * Find a catalog entry by (type, case-insensitive name) or create it — the same
+ * find-or-create `createTreatment` uses, exposed for the Treatment Explorer:
+ * explored candidates share the catalog (user-agnostic reference data + its
+ * enrichment) without ever touching `treatment_records`.
+ */
+export function findOrCreateCatalogEntry(type: string, name: string, klass?: string | null): string {
+  return findCatalogId(type, name) ?? createCatalog(type, name, klass ?? null);
+}
+
+/**
  * Create a treatment record. The catalog entry (reusable definition) is found
  * by (type, name) or created on the fly — so the user's personal formulary
  * builds up as they log treatments.
@@ -148,7 +158,7 @@ export function createTreatment(input: NewTreatment): string {
   const db = getDb();
   return db.transaction(() => {
     const klass = input.class ?? null;
-    const catalogId = findCatalogId(input.type, input.name) ?? createCatalog(input.type, input.name, klass);
+    const catalogId = findOrCreateCatalogEntry(input.type, input.name, klass);
     const id = uuid();
     db.prepare(`
       INSERT INTO treatment_records

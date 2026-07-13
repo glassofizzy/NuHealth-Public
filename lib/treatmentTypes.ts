@@ -10,8 +10,12 @@ export const TREATMENT_TYPES = [
 ] as const;
 export type TreatmentType = typeof TREATMENT_TYPES[number];
 
+// "planned" was removed 2026-07-09 (Treatment Explorer sprint): entries are
+// either ongoing treatments or Explorer candidates (treatment_explorations).
+// The DB CHECK still lists 'planned' — an inert allowed value; rebuilding
+// treatment_records on the live DB just to tighten it isn't worth the risk.
 export const TREATMENT_STATUSES = [
-  "active", "completed", "paused", "planned", "cancelled",
+  "active", "completed", "paused", "cancelled",
 ] as const;
 export type TreatmentStatus = typeof TREATMENT_STATUSES[number];
 
@@ -146,9 +150,8 @@ export function deriveDisplay(t: { status: TreatmentStatus; end_date: string | n
   const endedByDate = !!t.end_date && t.end_date <= today;
   if (t.status === "cancelled") return { label: "Cancelled", toneClass: "status-na", current: false };
   if (t.status === "completed") return { label: "Completed", toneClass: "status-na", current: false };
-  // Paused/Planned are explicit user states — always preserved, even if an end date has passed.
+  // Paused is an explicit user state — always preserved, even if an end date has passed.
   if (t.status === "paused")    return { label: "Paused",    toneClass: "status-borderline", current: true };
-  if (t.status === "planned")   return { label: "Planned",   toneClass: "status-borderline", current: true };
   if (endedByDate)              return { label: "Ended",     toneClass: "status-na", current: false };
   return { label: "Active", toneClass: "status-optimal", current: true };
 }
@@ -199,8 +202,8 @@ export function transitionPauseLog(
 /**
  * Is the treatment actively being taken *right now* — the set the interaction
  * engine (S5, `lib/interactionFlagsService.ts`) evaluates. Narrower than
- * `deriveDisplay().current`, which counts paused/planned as "current" for UI
- * grouping: a paused, planned, completed, or cancelled course is NOT actively
+ * `deriveDisplay().current`, which counts paused as "current" for UI
+ * grouping: a paused, completed, or cancelled course is NOT actively
  * taken (a paused warfarin fires no DDI; a paused statin fires no pregnancy
  * contra). The end date is *inclusive* — a course is still active on its final
  * day (this is the "in the body now" cut, one day looser than deriveDisplay's
@@ -215,7 +218,7 @@ export function isActivelyTaken(t: { status: TreatmentStatus; end_date: string |
 }
 
 const STATUS_LABEL: Record<TreatmentStatus, string> = {
-  active: "Active", planned: "Planned", paused: "Paused",
+  active: "Active", paused: "Paused",
   completed: "Completed", cancelled: "Cancelled",
 };
 export function statusLabel(status: TreatmentStatus): string {

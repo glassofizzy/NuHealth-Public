@@ -67,6 +67,12 @@ export function inferTreatmentClass(label: string): string | null {
   return null;
 }
 
+/** Antibiotic detection over "class label" text (drives resistance matching).
+ *  Pure — shared by the spine loader and the Treatment Explorer's synthetic
+ *  treatment assembly. */
+export const ANTIBIOTIC_RE =
+  /antibiotic|penicillin|amoxicillin|\bcef|cephalosporin|macrolide|azithro|erythro|clarithro|quinolone|floxacin|nitrofurantoin|trimethoprim|doxycyclin|tetracyclin|metronidazole|clindamycin|vancomycin|gentamicin|\bnitro/i;
+
 export interface EvaluateArgs {
   treatments: ActiveTreatment[];
   chapters: ChapterInput[];

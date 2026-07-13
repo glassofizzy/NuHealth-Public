@@ -1,9 +1,20 @@
 import Anthropic from "@anthropic-ai/sdk";
-import { GoogleGenAI, HarmCategory, HarmBlockThreshold } from "@google/genai";
+import { GoogleGenAI, HarmCategory, HarmBlockThreshold, ThinkingLevel } from "@google/genai";
 
 // ── Defaults ──────────────────────────────────────────────────────────────────
 
-const GEMINI_DEFAULT_MODEL = "gemini-2.5-flash";
+const GEMINI_DEFAULT_MODEL = "gemini-3.5-flash";
+
+/** Thinking depth for the Gemini path. Gemini 3.x is always-thinking (controlled by
+ *  thinkingLevel, default HIGH); we keep it MINIMAL for structured extraction/enrichment
+ *  and LOW for reasoning-heavier work (discovery, free-text). */
+export type ThinkingChoice = "minimal" | "low" | "medium" | "high";
+const THINKING_LEVEL: Record<ThinkingChoice, ThinkingLevel> = {
+  minimal: ThinkingLevel.MINIMAL,
+  low: ThinkingLevel.LOW,
+  medium: ThinkingLevel.MEDIUM,
+  high: ThinkingLevel.HIGH,
+};
 const CLAUDE_DEFAULT_MODEL = "claude-sonnet-4-6";
 
 export interface LLMMetrics {
@@ -126,7 +137,12 @@ export async function callClaude(
 // Setup (one-time): gcloud auth application-default login
 //                   gcloud auth application-default set-quota-project <project-id>
 // Required env var: GOOGLE_CLOUD_PROJECT (project ID string, e.g. "sandbox-447907")
-// Optional env var: GOOGLE_CLOUD_LOCATION (default: us-central1)
+// Optional env var: GOOGLE_CLOUD_LOCATION (default: global)
+//
+// Location: gemini-3.5-flash is served ONLY from the `global` endpoint (a regional
+// endpoint like us-central1 returns 404 NOT_FOUND). gemini-2.5-pro/flash also work on
+// `global`, so a single global client serves the whole pipeline. Default to global;
+// override via GOOGLE_CLOUD_LOCATION only if a future model needs a specific region.
 //
 // Note: { googleSearch: {} } is the correct Vertex AI tool name for web grounding.
 
@@ -137,7 +153,7 @@ function getGenAIClient(): GoogleGenAI {
     _genaiClient = new GoogleGenAI({
       vertexai: true,
       project: process.env.GOOGLE_CLOUD_PROJECT!,
-      location: process.env.GOOGLE_CLOUD_LOCATION ?? "us-central1",
+      location: process.env.GOOGLE_CLOUD_LOCATION ?? "global",
     });
   }
   return _genaiClient;
@@ -182,44 +198,64 @@ export function isAuthError(msg: string): boolean {
 async function callGemini(
   systemPrompt: string,
   userContent: string,
-  options?: { useSearch?: boolean; jsonMode?: boolean; model?: string; maxTokens?: number; schema?: Record<string, unknown>; onMetrics?: (m: LLMMetrics) => void }
+  options?: { useSearch?: boolean; useUrlContext?: boolean; jsonMode?: boolean; model?: string; maxTokens?: number; schema?: Record<string, unknown>; thinking?: ThinkingChoice; onMetrics?: (m: LLMMetrics) => void }
 ): Promise<string> {
   try {
     const model = options?.model ?? GEMINI_DEFAULT_MODEL;
-    const tools = options?.useSearch ? [{ googleSearch: {} }] : undefined;
-    // Only the Flash family can disable thinking (thinkingBudget: 0). Gemini 2.5 Pro
-    // *requires* thinking and 400s on thinkingBudget: 0 ("model does not support
-    // setting thinking_budget to 0") — which previously made every Pro-backed insight
-    // stage fall back to Claude. Leave thinking on its dynamic default for Pro.
-    const canDisableThinking = !model.includes("pro");
+    // Built-in tools (Gemini 3 combines these freely with controlled generation). urlContext lets
+    // Google fetch a URL server-side — bypasses site WAFs that block our own datacenter fetch.
+    const toolList = [
+      ...(options?.useSearch ? [{ googleSearch: {} }] : []),
+      ...(options?.useUrlContext ? [{ urlContext: {} }] : []),
+    ];
+    const tools = toolList.length ? toolList : undefined;
+    const isGemini3 = /gemini-3/.test(model);
+    const structuredCall = !!(options?.jsonMode || (options?.schema && geminiStructuredEnabled()));
+
+    // Thinking config by model family:
+    //  - Gemini 3.x is ALWAYS-thinking (default HIGH), controlled by thinkingLevel — never
+    //    thinkingBudget (sending both is a 400). Keep it MINIMAL for structured extraction/
+    //    enrichment and LOW for reasoning-heavier work; callers override via `thinking`.
+    //  - Gemini 2.5 Pro *requires* thinking and 400s on thinkingBudget: 0 — leave dynamic default.
+    //  - Gemini 2.5 Flash: disable thinking (thinkingBudget: 0) for structured calls so the whole
+    //    budget goes to JSON.
+    const level = options?.thinking ?? (structuredCall ? "minimal" : "low");
+    const thinkingConfig = isGemini3
+      ? { thinkingLevel: THINKING_LEVEL[level] }
+      : model.includes("pro")
+        ? undefined
+        : structuredCall
+          ? { thinkingBudget: 0 }
+          : undefined;
+
+    // On Gemini 3, controlled generation (responseMimeType/responseJsonSchema) CAN be combined
+    // with built-in tools (googleSearch, urlContext). On 2.5/Vertex it cannot (INVALID_ARGUMENT:
+    // "controlled generation is not supported with Search tool") — so suppress controlled generation
+    // on the pre-3 path when any tool is on; those callers parse leniently (parseLoose / fence-strip).
+    const controlledGen = structuredCall && (isGemini3 || !tools);
+
     const t0 = Date.now();
     const response = await getGenAIClient().models.generateContent({
       model,
       contents: userContent,
       config: {
         systemInstruction: systemPrompt,
-        // Gemini writes more verbosely than Claude; 2048 caused MAX_TOKENS truncation.
-        // For structured extraction (jsonMode) a large report can blow past 8192 and
-        // truncate the JSON, so default to the full flash budget. When thinking can't be
-        // disabled (Pro), reasoning tokens come out of this budget too — so ignore a small
-        // caller cap (those are sized for Claude's output limit) and use the full budget.
-        maxOutputTokens: options?.jsonMode
-          ? (canDisableThinking ? (options?.maxTokens ?? 65536) : 65536)
+        // Gemini writes more verbosely than Claude; 2048 caused MAX_TOKENS truncation. For
+        // structured calls a large report can blow past 8192 and truncate the JSON, and thinking
+        // (always on for Gemini 3) shares this budget — so default structured calls to the full
+        // flash budget rather than a small caller cap sized for Claude's output limit.
+        maxOutputTokens: structuredCall
+          ? (options?.maxTokens ?? 65536)
           : (options?.maxTokens ?? 8192),
         safetySettings: SAFETY_SETTINGS,
-        // jsonMode forces valid JSON output — no code fences, no prose, no // comments, no NaN.
-        // Use for structured extraction tasks; omit for free-text responses (insights, enrichment).
-        // Also set when schema is provided: Gemini requires responseMimeType whenever
-        // responseJsonSchema is set (INVALID_ARGUMENT otherwise).
-        ...((options?.jsonMode || (options?.schema && geminiStructuredEnabled())) && { responseMimeType: "application/json" }),
-        // Structured output (Workstream C): a json_schema the model must satisfy. Preview
-        // field; gated by INSIGHTS_STRUCTURED_GEMINI so a schema-dialect issue can be
-        // disabled without breaking the Gemini path (Claude keeps its own schema).
-        ...(options?.schema && geminiStructuredEnabled() && { responseJsonSchema: options.schema }),
-        // Flash deducts reasoning tokens from maxOutputTokens, so disable thinking for
-        // structured extraction to give the whole budget to the JSON. Pro can't disable
-        // thinking, so skip this knob there (sending 0 is a hard 400 on Pro).
-        ...(options?.jsonMode && canDisableThinking && { thinkingConfig: { thinkingBudget: 0 } }),
+        // Force valid JSON output — no code fences, no prose. Set responseMimeType whenever
+        // responseJsonSchema is set (Gemini requires the pairing → INVALID_ARGUMENT otherwise).
+        ...(controlledGen && { responseMimeType: "application/json" }),
+        // Structured output (Workstream C): a json_schema the model must satisfy. Preview field;
+        // gated by INSIGHTS_STRUCTURED_GEMINI so a schema-dialect issue can be disabled without
+        // breaking the Gemini path (Claude keeps its own schema).
+        ...(controlledGen && options?.schema && { responseJsonSchema: options.schema }),
+        ...(thinkingConfig && { thinkingConfig }),
         ...(tools && { tools }),
       },
     });
@@ -279,6 +315,39 @@ export function resetGeminiClient(): void {
 }
 
 /**
+ * Cheap ADC preflight — fetches an OAuth access token without calling the model,
+ * so a route can learn "Gemini would fail on auth" before firing a background LLM
+ * run whose GeminiAuthError nobody would see (e.g. fireDiscovery on treatment add).
+ *
+ * - "ok"      → credentials are valid right now
+ * - "auth"    → expired/revoked/missing (invalid_rapt etc.) — surface the reauth CTA
+ * - "unknown" → timeout or non-auth failure — don't block the caller's normal flow
+ *
+ * A fresh GoogleAuth instance per call (never cached): after `gcloud auth
+ * application-default login` rewrites the ADC file, a cached client would keep
+ * refreshing the revoked grant.
+ *
+ * Timeout is generous because the failure we're detecting is slow: the library
+ * retries the token endpoint, so a dead grant takes ~2.5–4.5s to reject (measured).
+ */
+export async function verifyGeminiAuth(timeoutMs = 10000): Promise<"ok" | "auth" | "unknown"> {
+  if (!isGeminiEnabled()) return "unknown";
+  try {
+    const { GoogleAuth } = await import("google-auth-library");
+    const auth = new GoogleAuth({ scopes: "https://www.googleapis.com/auth/cloud-platform" });
+    const token = await Promise.race([
+      auth.getAccessToken(),
+      new Promise<"timeout">(res => { setTimeout(() => res("timeout"), timeoutMs).unref?.(); }),
+    ]);
+    if (token === "timeout") return "unknown";
+    return token ? "ok" : "auth";
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return isAuthError(msg) ? "auth" : "unknown";
+  }
+}
+
+/**
  * Call Gemini Vision with a base64-encoded image or PDF.
  * Supported mimeTypes: "image/png" | "image/jpeg" | "application/pdf"
  */
@@ -302,9 +371,11 @@ async function callGeminiVision(
         // A multi-page "mixed" report (labs + imaging) can exceed 8192 output tokens
         // and truncate the JSON mid-array. Give the full flash budget to the output.
         maxOutputTokens: 65536,
-        // gemini-2.5-flash is a thinking model — reasoning tokens are deducted from
-        // maxOutputTokens. Disable thinking so the whole budget goes to the JSON.
-        thinkingConfig: { thinkingBudget: 0 },
+        // Gemini is a thinking model and reasoning tokens share maxOutputTokens. Gemini 3.x
+        // can't be zeroed (thinkingLevel only) — use MINIMAL; pre-3 Flash disables via budget 0.
+        thinkingConfig: /gemini-3/.test(GEMINI_DEFAULT_MODEL)
+          ? { thinkingLevel: ThinkingLevel.MINIMAL }
+          : { thinkingBudget: 0 },
         safetySettings: SAFETY_SETTINGS,
         // Force clean JSON output — no code fences, no prose, no thinking preamble
         responseMimeType: "application/json",
@@ -473,6 +544,9 @@ export async function callLLM(
   userContent: string,
   options?: {
     useSearch?: boolean;
+    /** Enable Gemini's urlContext tool — Google fetches URLs in the prompt server-side (bypasses
+     *  site WAFs that block our datacenter fetch). Gemini-only; no-op on the Claude fallback. */
+    useUrlContext?: boolean;
     jsonMode?: boolean;
     forceClaude?: boolean;
     geminiModel?: string;
@@ -480,6 +554,8 @@ export async function callLLM(
     maxTokens?: number;
     /** json_schema the response must satisfy — Gemini responseJsonSchema + Claude output_config.format. */
     schema?: Record<string, unknown>;
+    /** Gemini 3.x thinking depth (default: minimal for structured, low for free-text). No-op on Claude. */
+    thinking?: ThinkingChoice;
     onMetrics?: (m: LLMMetrics) => void;
   }
 ): Promise<string> {
@@ -493,10 +569,12 @@ export async function callLLM(
     try {
       return await callGemini(systemPrompt, userContent, {
         useSearch: options?.useSearch,
+        useUrlContext: options?.useUrlContext,
         jsonMode: options?.jsonMode,
         model: options?.geminiModel,
         maxTokens: options?.maxTokens,
         schema: options?.schema,
+        thinking: options?.thinking,
         onMetrics: options?.onMetrics,
       });
     } catch (err) {

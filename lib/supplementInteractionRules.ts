@@ -54,7 +54,7 @@ export async function generateConditionPattern(condition: string): Promise<{
 
   try {
     const raw = await callLLM(PATTERN_PROMPT, condition.trim(), {
-      geminiModel: "gemini-2.5-flash",
+      geminiModel: "gemini-3.5-flash",
       maxTokens: 128,
     });
     const pattern = raw.trim().replace(/^\/|\/[gimsuy]*$/g, "").trim();

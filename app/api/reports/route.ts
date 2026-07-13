@@ -6,6 +6,7 @@ import { generateReportInsights } from "@/lib/insights";
 import { fireDiscovery } from "@/lib/discovery/discover";
 import { enrichNewBiomarker } from "@/lib/biomarkerEnrich";
 import { recomputeAllDerived } from "@/lib/derivedBiomarkers";
+import { refreshDosageAlerts } from "@/lib/treatmentDosageInsight";
 import type { ScanFindingExtraction } from "@/lib/ollama";
 import { v4 as uuid } from "uuid";
 
@@ -216,6 +217,10 @@ export async function POST(req: NextRequest) {
 
   // Auto-recompute derived biomarkers (WHtR, WHR) whenever new measurements are saved
   recomputeAllDerived();
+
+  // New lab readings may change biomarker-gated supplement doses. Unfiltered refresh is
+  // self-limiting: only supplements whose context_hash changed regenerate their narrative.
+  try { refreshDosageAlerts(); } catch (err) { console.error("[reports] refreshDosageAlerts", err); }
 
   // Save per-fibroid scan_findings if provided
   if (payload.scanFindings?.length) {

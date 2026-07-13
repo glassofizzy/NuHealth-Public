@@ -489,8 +489,16 @@ export async function backfillSupplementLibrary(opts?: { force?: boolean }): Pro
   const results: EnrichLibraryResult[] = [];
   for (const row of rows) {
     if (row.library_id && !opts?.force) {
-      results.push({ ok: false, catalogId: row.id, name: row.name, reason: "already enriched (use force)" });
-      continue;
+      // "Enrich unfilled" also (re)fills entries whose dosing_guidelines are empty —
+      // e.g. non-RDA compounds the rda_ranges→v59 migration left with no guideline.
+      const lib = db.prepare("SELECT dosing_guidelines FROM supplement_library WHERE id = ?").get(row.library_id) as { dosing_guidelines: string | null } | undefined;
+      let guidelines: unknown = [];
+      try { guidelines = JSON.parse(lib?.dosing_guidelines || "[]"); } catch { /* treat as empty */ }
+      const hasGuidelines = Array.isArray(guidelines) && guidelines.length > 0;
+      if (hasGuidelines) {
+        results.push({ ok: false, catalogId: row.id, name: row.name, reason: "already enriched (use force)" });
+        continue;
+      }
     }
     results.push(await enrichSupplementLibrary(row.id));
   }

@@ -3,12 +3,16 @@ import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import Link from "next/link";
 import { TreatmentIcon } from "@/components/ui/TreatmentIcon";
 import { BiomarkerChipView } from "@/components/ui/BiomarkerChip";
-import { LinkEditor } from "@/components/ui/LinkEditor";
-import { ObservationLogEditor } from "@/components/ui/ObservationLog";
-import { OutcomesSection } from "@/components/ui/OutcomesSection";
-import { Accordion } from "@/components/ui/Accordion";
 import { VaxDrawer, AddDoseModal, statusPill, DoseTrack } from "@/components/ui/VaxDrawer";
-import { hasAttention, AttentionPill, InteractionBanners, CatalogProfile, hasCatalogProfile } from "@/components/ui/InteractionFlags";
+import { hasAttention, AttentionPill } from "@/components/ui/InteractionFlags";
+import GeminiAuthPrompt from "@/components/upload/GeminiAuthPrompt";
+import { ExploreBand, useExplorations } from "@/components/treatments/ExploreBand";
+import { ExplorationHistory } from "@/components/treatments/ExplorationHistory";
+import { ExplorationReportDrawer } from "@/components/treatments/ExplorationReportDrawer";
+import { TreatmentDrawer } from "@/components/treatments/TreatmentDrawer";
+import { Field, StackSelect } from "@/components/ui/FormField";
+import type { DosageInsight, DosageAlert } from "@/components/treatments/drawerTypes";
+import type { ExplorationView } from "@/lib/treatmentExplorerTypes";
 import { useDrawerUrl } from "@/lib/useDrawerUrl";
 import { useVaccineData } from "@/hooks/useVaccineData";
 import type { UserProfile } from "@/lib/db";
@@ -16,51 +20,12 @@ import type { Vaccine } from "@/lib/vaccineTypes";
 import type { VaxStatusResult, ContraFlag } from "@/lib/vaccineEngine";
 import {
   TREATMENT_CATEGORIES, ADDABLE_TYPES, TREATMENT_STATUSES,
-  deriveDisplay, statusLabel, openPause,
+  deriveDisplay, statusLabel,
   type TreatmentView, type TreatmentType, type TreatmentStatus,
   type TreatmentGroup,
 } from "@/lib/treatmentTypes";
 
 type VaxStateFilter = "all" | "overdue" | "due" | "complete" | "na";
-
-interface DosageInsight {
-  alert_level: "ok" | "info" | "caution" | "warning";
-  summary: string;
-  explanation: string;
-  absorption_note: string | null;
-  form_note: string | null;
-  factors_considered: string[];
-  generated_at: string;
-  dose_snapshot: string;
-  schedule_snapshot: string;
-}
-
-interface LibraryEntry {
-  id: string;
-  compound: string;
-  rda_display: string | null;
-  ul_display: string | null;
-  ul_mg: number | null;
-  absorption_window_mg: number | null;
-  forms: string;
-  form_recommendation: string | null;
-  use_cases: string;
-  intake_guidance: string;
-  synergies: string;
-  antagonists: string;
-  contraindications: string;
-  brand_alerts: string;
-  enrichment_reviewed: number;
-}
-
-interface MatchedRda {
-  rda_mg: number | null;
-  ul_mg: number | null;
-  gender: string;
-  age_min: number | null;
-  age_max: number | null;
-  phase: string | null;
-}
 
 type Opt = { id: string; label: string };
 
@@ -109,7 +74,10 @@ function TxRow({ t, onOpen }: { t: TreatmentView; onOpen: () => void }) {
   const freq = [t.schedule, t.indication].filter(Boolean).join(" · ");
   const chips = (t.links ?? []).filter(l => l.chip);
   const attention = hasAttention(t.flags);
-  const insightLevel = t.type === "supplement" ? (t.attributes?.dosage_insight as DosageInsight | undefined)?.alert_level : undefined;
+  const insightLevel = t.type === "supplement"
+    ? ((t.attributes?.dosage_alert as DosageAlert | undefined)?.level
+       ?? (t.attributes?.dosage_insight as DosageInsight | undefined)?.alert_level)
+    : undefined;
   const showInsightDot = insightLevel === "caution" || insightLevel === "warning";
   return (
     <div className="tx-compact-row" onClick={onOpen} role="button" tabIndex={0}
@@ -197,20 +165,7 @@ function ImmunizationsCategory({ vax, filter, setFilter, onOpen }: {
   );
 }
 
-// ── Reusable labelled field ───────────────────────────────────────────────────
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return <label className="vax-field"><span className="label">{label}</span>{children}</label>;
-}
-function StackSelect({ value, stacks, onChange }: { value: string; stacks: TreatmentGroup[]; onChange: (v: string) => void }) {
-  return (
-    <select className="vax-input" value={value} onChange={(e) => onChange(e.target.value)}>
-      <option value="">— None —</option>
-      {stacks.map(s => <option key={s.id} value={s.id}>{s.label}</option>)}
-    </select>
-  );
-}
-
-// Group-member ordering: active rows first (paused/planned above past), then by
+// Group-member ordering: active rows first (paused above past), then by
 // treatment type — procedure → injection → medication → supplement → therapy —
 // then alphabetically by name (matches the Active-list default sort).
 const MEMBER_TYPE_PRIORITY: Record<TreatmentType, number> = {
@@ -268,233 +223,6 @@ function GroupCard({ stack, members, collapsedDefault, onOpen, onEdit, onEnd, on
   );
 }
 
-// ── Nutrition Info section (supplement drawer) ───────────────────────────────
-
-type InsightResult =
-  | { type: "insight"; data: DosageInsight }
-  | { type: "rx" }
-  | { type: "pending" }
-  | { type: "no_lm" }
-  | { type: "error"; message: string };
-
-const INSIGHT_COLORS: Record<DosageInsight["alert_level"], string> = {
-  ok: "var(--c-optimal)",
-  info: "var(--c-borderline)",
-  caution: "var(--c-borderline)",
-  warning: "var(--c-atrisk)",
-};
-const INSIGHT_BG: Record<DosageInsight["alert_level"], string> = {
-  ok: "var(--c-optimal-soft)",
-  info: "var(--c-borderline-soft)",
-  caution: "var(--c-borderline-soft)",
-  warning: "var(--c-atrisk-soft)",
-};
-
-function NutritionInfoSection({ treatmentId, catalogId, initialInsight }: {
-  treatmentId: string;
-  catalogId: string | null;
-  initialInsight?: DosageInsight;
-}) {
-  const [lib, setLib] = useState<LibraryEntry | null>(null);
-  const [matchedRda, setMatchedRda] = useState<MatchedRda | null>(null);
-  const [libLoading, setLibLoading] = useState(!!catalogId);
-  const [insight, setInsight] = useState<InsightResult | null>(initialInsight ? { type: "insight", data: initialInsight } : null);
-  const [insightLoading, setInsightLoading] = useState(!initialInsight);
-  const [refreshing, setRefreshing] = useState(false);
-  const [open, setOpen] = useState(false);
-
-  const parseArr = <T,>(v: string | T[]): T[] => {
-    if (Array.isArray(v)) return v;
-    try { const p = JSON.parse(v as string); return Array.isArray(p) ? p : []; } catch { return []; }
-  };
-
-  useEffect(() => {
-    if (catalogId) {
-      fetch(`/api/supplement-library?catalogId=${encodeURIComponent(catalogId)}`)
-        .then(r => r.json())
-        .then(j => { setLib(j.entry ?? null); setMatchedRda(j.matched_rda ?? null); setLibLoading(false); })
-        .catch(() => setLibLoading(false));
-    }
-    fetch(`/api/treatments/${treatmentId}/dosage-insight`)
-      .then(r => r.json())
-      .then((j: InsightResult) => {
-        setInsight(j);
-        setInsightLoading(false);
-        if (j.type === "insight" && (j.data.alert_level === "caution" || j.data.alert_level === "warning")) {
-          setOpen(true);
-        }
-      })
-      .catch(() => setInsightLoading(false));
-  }, [treatmentId, catalogId]);
-
-  async function refresh() {
-    setRefreshing(true);
-    const j = await fetch(`/api/treatments/${treatmentId}/dosage-insight`, { method: "POST" }).then(r => r.json()) as InsightResult;
-    setInsight(j);
-    setRefreshing(false);
-  }
-
-  const useCases = lib ? parseArr<{ label: string; evidence: string }>(lib.use_cases) : [];
-  const intakeRules = lib ? parseArr<{ rule: string; reason?: string }>(lib.intake_guidance) : [];
-  const synergies = lib ? parseArr<{ compound: string; benefit?: string }>(lib.synergies) : [];
-  const antagonists = lib ? parseArr<{ compound: string; effect?: string }>(lib.antagonists) : [];
-  const brandAlerts = lib ? parseArr<{ brand: string; date?: string; type: string; note: string }>(lib.brand_alerts) : [];
-  const hasBrandAlerts = brandAlerts.length > 0;
-
-  if (libLoading && insightLoading) {
-    return (
-      <div style={{ marginTop: 16, padding: "12px 0", color: "var(--ink-3)", fontSize: 13 }}>
-        Loading nutrition info…
-      </div>
-    );
-  }
-
-  const hasLib = !!lib;
-  const hasInsight = insight?.type === "insight";
-
-  if (!hasLib && !hasInsight) return null;
-
-  return (
-    <div style={{ marginTop: 16 }}>
-      <button
-        onClick={() => setOpen(o => !o)}
-        style={{ display: "flex", width: "100%", justifyContent: "space-between", alignItems: "center", background: "var(--surface)", border: "1px solid var(--hair)", borderRadius: 10, padding: "10px 14px", cursor: "pointer" }}
-      >
-        <span style={{ fontWeight: 600, fontSize: 14 }}>
-          Nutrition Info
-          {hasBrandAlerts && <span style={{ marginLeft: 8, fontSize: 11, fontWeight: 700, color: "var(--c-borderline)", background: "var(--c-borderline-soft)", padding: "2px 7px", borderRadius: 999 }}>⚠ brand alert</span>}
-        </span>
-        <span style={{ color: "var(--ink-3)" }}>{open ? "−" : "+"}</span>
-      </button>
-
-      {open && (
-        <div style={{ border: "1px solid var(--hair)", borderTop: "none", borderRadius: "0 0 10px 10px", padding: "16px 16px 14px", background: "var(--surface-2)" }}>
-          {/* Use cases */}
-          {useCases.length > 0 && (
-            <div style={{ marginBottom: 14 }}>
-              <div style={{ fontSize: 11, textTransform: "uppercase", letterSpacing: "0.07em", color: "var(--ink-3)", fontWeight: 500, marginBottom: 8 }}>For this supplement</div>
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-                {useCases.map((u, i) => (
-                  <span key={i} style={{ fontSize: 12, padding: "3px 10px", borderRadius: 999, background: "var(--c-optimal-soft)", color: "var(--c-optimal)", fontWeight: 500 }}>
-                    {u.label}
-                    {u.evidence && <span style={{ marginLeft: 5, fontSize: 10, opacity: 0.7 }}>{u.evidence}</span>}
-                  </span>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* Dosage reference */}
-          {(matchedRda || lib?.rda_display || lib?.ul_display) && (
-            <div style={{ marginBottom: 14 }}>
-              <div style={{ fontSize: 11, textTransform: "uppercase", letterSpacing: "0.07em", color: "var(--ink-3)", fontWeight: 500, marginBottom: 6 }}>Your dosage reference</div>
-              {matchedRda ? (
-                <div style={{ display: "flex", gap: 16 }}>
-                  {matchedRda.rda_mg != null && (
-                    <div>
-                      <span style={{ fontSize: 10, textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--ink-3)" }}>RDA</span>
-                      <div style={{ fontSize: 15, fontWeight: 600, color: "var(--ink)", fontFamily: "'JetBrains Mono', monospace" }}>{matchedRda.rda_mg} mg</div>
-                    </div>
-                  )}
-                  {(matchedRda.ul_mg ?? lib?.ul_mg) != null && (
-                    <div>
-                      <span style={{ fontSize: 10, textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--ink-3)" }}>Upper Limit</span>
-                      <div style={{ fontSize: 15, fontWeight: 600, color: "var(--c-atrisk)", fontFamily: "'JetBrains Mono', monospace" }}>{matchedRda.ul_mg ?? lib!.ul_mg} mg</div>
-                    </div>
-                  )}
-                </div>
-              ) : (
-                <>
-                  {lib?.rda_display && <div style={{ fontSize: 13, color: "var(--ink-2)", marginBottom: 2 }}><strong>RDA:</strong> {lib.rda_display}</div>}
-                  {lib?.ul_display && <div style={{ fontSize: 13, color: "var(--ink-2)" }}><strong>Upper limit:</strong> {lib.ul_display}</div>}
-                </>
-              )}
-            </div>
-          )}
-
-          {/* Intake guidance */}
-          {intakeRules.length > 0 && (
-            <div style={{ marginBottom: 14 }}>
-              <div style={{ fontSize: 11, textTransform: "uppercase", letterSpacing: "0.07em", color: "var(--ink-3)", fontWeight: 500, marginBottom: 6 }}>Intake guidance</div>
-              <ul style={{ margin: 0, paddingLeft: 16 }}>
-                {intakeRules.map((r, i) => (
-                  <li key={i} style={{ fontSize: 13, color: "var(--ink-2)", marginBottom: 4 }}>
-                    {r.rule}{r.reason && <span style={{ color: "var(--ink-3)", fontStyle: "italic" }}> — {r.reason}</span>}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-
-          {/* Synergies & antagonists */}
-          {(synergies.length > 0 || antagonists.length > 0) && (
-            <div style={{ marginBottom: 14, display: "flex", gap: 16 }}>
-              {synergies.length > 0 && (
-                <div style={{ flex: 1 }}>
-                  <div style={{ fontSize: 11, textTransform: "uppercase", letterSpacing: "0.07em", color: "var(--c-optimal)", fontWeight: 500, marginBottom: 5 }}>Helps with</div>
-                  {synergies.slice(0, 4).map((s, i) => (
-                    <div key={i} style={{ fontSize: 12, color: "var(--ink-2)", marginBottom: 3 }}>• {s.compound}{s.benefit && <span style={{ color: "var(--ink-3)" }}> — {s.benefit}</span>}</div>
-                  ))}
-                </div>
-              )}
-              {antagonists.length > 0 && (
-                <div style={{ flex: 1 }}>
-                  <div style={{ fontSize: 11, textTransform: "uppercase", letterSpacing: "0.07em", color: "var(--c-atrisk)", fontWeight: 500, marginBottom: 5 }}>Competes with</div>
-                  {antagonists.slice(0, 4).map((a, i) => (
-                    <div key={i} style={{ fontSize: 12, color: "var(--ink-2)", marginBottom: 3 }}>• {a.compound}{a.effect && <span style={{ color: "var(--ink-3)" }}> — {a.effect}</span>}</div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Brand alerts */}
-          {hasBrandAlerts && (
-            <div style={{ marginBottom: 14, padding: "10px 12px", background: "var(--c-borderline-soft)", borderRadius: 8, border: "1px solid var(--c-borderline)" }}>
-              <div style={{ fontWeight: 600, fontSize: 13, color: "var(--c-borderline)", marginBottom: 6 }}>⚠ Brand alert{brandAlerts.length > 1 ? "s" : ""}</div>
-              {brandAlerts.map((a, i) => (
-                <div key={i} style={{ fontSize: 12, color: "var(--ink-2)", marginBottom: 4 }}>
-                  <strong>{a.brand}</strong>{a.type && ` (${a.type})`}{a.date && ` · ${a.date}`}: {a.note}
-                </div>
-              ))}
-            </div>
-          )}
-
-          {/* Dosage insight */}
-          {insightLoading && <div style={{ fontSize: 12, color: "var(--ink-3)", marginBottom: 8 }}>Generating dosage insight…</div>}
-          {insight?.type === "pending" && <div style={{ fontSize: 12, color: "var(--ink-3)", marginBottom: 8 }}>Library entry pending review — dosage insight available once approved.</div>}
-          {insight?.type === "no_lm" && <div style={{ fontSize: 12, color: "var(--ink-3)", marginBottom: 8 }}>No AI provider configured — dosage insight unavailable.</div>}
-          {insight?.type === "rx" && <div style={{ fontSize: 12, color: "var(--ink-3)", marginBottom: 8 }}>Dosage is prescribed — discuss changes with your doctor.</div>}
-          {insight?.type === "insight" && (() => {
-            const d = insight.data;
-            return (
-              <div style={{ marginBottom: 8 }}>
-                <div style={{ fontSize: 11, textTransform: "uppercase", letterSpacing: "0.07em", color: "var(--ink-3)", fontWeight: 500, marginBottom: 8 }}>Dosage insight</div>
-                <div style={{ padding: "10px 12px", borderRadius: 8, background: INSIGHT_BG[d.alert_level], border: `1px solid ${INSIGHT_COLORS[d.alert_level]}`, marginBottom: 10 }}>
-                  <div style={{ fontWeight: 600, fontSize: 13, color: INSIGHT_COLORS[d.alert_level], marginBottom: 4 }}>{d.summary}</div>
-                  <div style={{ fontSize: 12, color: "var(--ink-2)", lineHeight: 1.5 }}>{d.explanation}</div>
-                  {d.absorption_note && (
-                    <div style={{ marginTop: 8, fontSize: 12, color: "var(--ink-3)", fontStyle: "italic" }}>Absorption: {d.absorption_note}</div>
-                  )}
-                  {d.form_note && (
-                    <div style={{ marginTop: 4, fontSize: 12, color: "var(--ink-3)", fontStyle: "italic" }}>Form: {d.form_note}</div>
-                  )}
-                </div>
-                <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-                  <button onClick={refresh} disabled={refreshing} style={{ fontSize: 12, padding: "5px 12px", border: "1px solid var(--hair)", borderRadius: 999, background: "var(--surface)", cursor: "pointer", color: "var(--ink-2)" }}>
-                    {refreshing ? "Refreshing…" : "Refresh insight"}
-                  </button>
-                  <span style={{ fontSize: 11, color: "var(--ink-4)" }}>Updated {new Date(d.generated_at).toLocaleDateString()}</span>
-                </div>
-              </div>
-            );
-          })()}
-        </div>
-      )}
-    </div>
-  );
-}
-
 interface FormState {
   type: TreatmentType; name: string; class: string; status: TreatmentStatus;
   dose: string; schedule: string; start_date: string; end_date: string;
@@ -508,30 +236,102 @@ const EMPTY_FORM: FormState = {
   product_url: "",
 };
 
-// ── Add treatment modal ───────────────────────────────────────────────────────
-function AddTreatmentModal({ stacks, defaultGroupId, onAdd, onClose }: {
-  stacks: TreatmentGroup[]; defaultGroupId?: string; onAdd: (f: FormState, importedAttrs?: Record<string, unknown>) => void; onClose: () => void;
+// ── Add treatment modal — Add to record ↔ Just exploring (Treatment Explorer) ──
+type AddMode = "record" | "explore";
+
+const SegRecordIcon = () => (
+  <svg className="txc-seg-ic" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor"
+    strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+    <circle cx="12" cy="12" r="9" /><line x1="12" y1="8.4" x2="12" y2="15.6" /><line x1="8.4" y1="12" x2="15.6" y2="12" />
+  </svg>
+);
+const SegExploreIcon = () => (
+  <svg className="txc-seg-ic" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor"
+    strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+    <circle cx="10.5" cy="10.5" r="6.5" /><line x1="15.4" y1="15.4" x2="20.5" y2="20.5" />
+  </svg>
+);
+
+function AddTreatmentModal({ stacks, defaultGroupId, initialMode, initial, converting, onAdd, onExplored, onClose }: {
+  stacks: TreatmentGroup[]; defaultGroupId?: string;
+  initialMode?: AddMode;
+  /** Prefill (Treatment Explorer convert — "Add to record"). */
+  initial?: Partial<FormState>;
+  /** Converting an exploration: the toggle is hidden (record mode only). */
+  converting?: boolean;
+  onAdd: (f: FormState, importedAttrs?: Record<string, unknown>) => void;
+  /** A research run was kicked off — refresh the "considering" band. */
+  onExplored: () => void;
+  onClose: () => void;
 }) {
-  const [f, setF] = useState<FormState>({ ...EMPTY_FORM, group_id: defaultGroupId ?? "" });
+  const [mode, setMode] = useState<AddMode>(initialMode ?? "record");
+  const [f, setF] = useState<FormState>({ ...EMPTY_FORM, group_id: defaultGroupId ?? "", ...initial });
   const set = <K extends keyof FormState>(k: K, v: FormState[K]) => setF(prev => ({ ...prev, [k]: v }));
   const canSave = f.name.trim().length > 0;
+
+  // Explore mode — "Brand or link" is one field; a URL goes to product_url, else brand.
+  const [brandOrLink, setBrandOrLink] = useState(initial?.product_url ?? "");
+  const [exploring, setExploring] = useState(false);
+  const [exploreAuth, setExploreAuth] = useState<{ explorationId: string; claudeAvailable: boolean } | null>(null);
+  const [reauthing, setReauthing] = useState(false);
+
+  const research = async () => {
+    setExploring(true);
+    try {
+      const isUrl = /^https?:\/\//i.test(brandOrLink.trim());
+      const r = await fetch("/api/treatments/explore", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          type: f.type, name: f.name.trim(),
+          dose: f.dose || null, indication: f.indication || null,
+          brand: !isUrl && brandOrLink.trim() ? brandOrLink.trim() : null,
+          product_url: isUrl ? brandOrLink.trim() : null,
+        }),
+      }).then(res => res.json()) as { explorationId?: string; geminiAuthError?: boolean; claudeAvailable?: boolean };
+      if (r.geminiAuthError && r.explorationId) {
+        setExploreAuth({ explorationId: r.explorationId, claudeAvailable: r.claudeAvailable ?? false });
+        return; // stay open — offer reauth / "Use Claude Instead"
+      }
+      onExplored(); onClose();
+    } finally { setExploring(false); }
+  };
+  const rerunExploration = async (forceClaude: boolean) => {
+    if (!exploreAuth) return;
+    await fetch(`/api/treatments/explore/${exploreAuth.explorationId}`, {
+      method: "PATCH", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "rerun", ...(forceClaude && { forceClaude: true }) }),
+    });
+    onExplored(); onClose();
+  };
+  const reauthThenRerun = async () => {
+    setReauthing(true);
+    try {
+      const r = await fetch("/api/auth/gemini-reauth", { method: "POST" }).then(res => res.json()) as { ok: boolean };
+      if (r.ok) await rerunExploration(false);
+    } catch { /* stay on prompt */ }
+    setReauthing(false);
+  };
   const [importStatus, setImportStatus] = useState<"idle" | "loading" | "ok" | "error">("idle");
   const [importError, setImportError] = useState("");
+  const [importNeedsVerify, setImportNeedsVerify] = useState(false);
+  const [labelImageUrl, setLabelImageUrl] = useState("");
   const [importedAttrs, setImportedAttrs] = useState<Record<string, unknown> | undefined>(undefined);
   const urlDebounce = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  async function tryImport(url: string) {
+  async function tryImport(url: string, imageUrl?: string) {
     if (!url.trim() || f.type !== "supplement") return;
     setImportStatus("loading");
     setImportError("");
     try {
       const r = await fetch("/api/treatments/import-product-url", {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url: url.trim() }),
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: url.trim(), ...(imageUrl?.trim() && { imageUrl: imageUrl.trim() }) }),
       });
       const j = await r.json();
       if (!r.ok || j.error) { setImportStatus("error"); setImportError(j.error ?? "Import failed"); return; }
       const d = j.data;
       setImportStatus("ok");
+      setImportNeedsVerify(!!j.needsVerify);
       setImportedAttrs({ source_product_url: url.trim(), brand: d.brand, product_name: d.product_name, supplement_facts: d.supplement_facts });
       setF(prev => ({
         ...prev,
@@ -553,12 +353,68 @@ function AddTreatmentModal({ stacks, defaultGroupId, onAdd, onClose }: {
     <>
       <div className="drawer-backdrop" onClick={onClose} />
       <div className="vax-modal">
-        <div className="vax-modal-head">
-          <h3 className="display" style={{ fontSize: 26, margin: 0 }}>Add a treatment</h3>
-          <button className="drawer-close" onClick={onClose} aria-label="Close">✕</button>
+        <div className="vax-modal-head" style={{ gap: 14 }}>
+          <h3 className="display" style={{ fontSize: 26, margin: 0, flexShrink: 0 }}>
+            {mode === "explore" ? "Exploring a treatment" : "Add a treatment"}
+          </h3>
+          {!converting && (
+            <div className="txc-segtoggle" style={{ marginLeft: "auto" }}>
+              <button type="button" className={`txc-seg${mode === "record" ? " active" : ""}`} onClick={() => setMode("record")}>
+                <SegRecordIcon />Add to record
+              </button>
+              <button type="button" className={`txc-seg${mode === "explore" ? " active" : ""}`} onClick={() => setMode("explore")}>
+                <SegExploreIcon />Just exploring
+              </button>
+            </div>
+          )}
+          <button className="drawer-close" onClick={onClose} aria-label="Close" style={{ marginLeft: converting ? "auto" : 0 }}>✕</button>
         </div>
+        {mode === "explore" ? (
+          <div className="vax-modal-body">
+            <p style={{ margin: "0 0 14px", fontSize: 12.5, color: "var(--ink-3)", lineHeight: 1.5 }}>
+              Not added to your record — we first research how this candidate fits your conditions, treatments and biomarkers.
+            </p>
+            <div className="vax-form-grid">
+              <Field label="Type">
+                <select className="vax-input" value={f.type} onChange={(e) => set("type", e.target.value as TreatmentType)}>
+                  {ADDABLE_TYPES.map(t => <option key={t.type} value={t.type}>{t.label}</option>)}
+                </select>
+              </Field>
+              <Field label="Treatment name">
+                <input className="vax-input" placeholder="e.g. Berberine" value={f.name} onChange={(e) => set("name", e.target.value)} autoFocus />
+              </Field>
+              <Field label="Brand or link (optional)">
+                <input className="vax-input" placeholder="Brand name or product URL" value={brandOrLink} onChange={(e) => setBrandOrLink(e.target.value)} />
+              </Field>
+              <Field label="Treatment for">
+                <input className="vax-input" placeholder="e.g. sleep, cholesterol" value={f.indication} onChange={(e) => set("indication", e.target.value)} />
+              </Field>
+              <Field label="Dose / serving">
+                <input className="vax-input" placeholder="e.g. 400 mg" value={f.dose} onChange={(e) => set("dose", e.target.value)} />
+              </Field>
+            </div>
+            {exploreAuth && (
+              <GeminiAuthPrompt
+                claudeAvailable={exploreAuth.claudeAvailable}
+                reauthing={reauthing}
+                busy={exploring}
+                onReauth={reauthThenRerun}
+                onUseClaude={() => rerunExploration(true)}
+                note="Candidate saved — but Gemini credentials expired, so the research didn't run. Re-authenticate, or research with Claude instead."
+                busyLabel="Researching…"
+              />
+            )}
+            <div className="vax-modal-foot">
+              <button className="pill-btn ghost" onClick={onClose}>Cancel</button>
+              <button className="pill-btn" disabled={!canSave || exploring || !!exploreAuth} style={{ opacity: canSave && !exploreAuth ? 1 : 0.5 }} onClick={research}>
+                {exploring ? "Starting…" : "Research"}
+              </button>
+            </div>
+          </div>
+        ) : (
         <div className="vax-modal-body">
           <div className="vax-form-grid">
+            <div className="vax-sec-h">Identity</div>
             <Field label="Type">
               <select className="vax-input" value={f.type} onChange={(e) => set("type", e.target.value as TreatmentType)}>
                 {ADDABLE_TYPES.map(t => <option key={t.type} value={t.type}>{t.label}</option>)}
@@ -573,8 +429,31 @@ function AddTreatmentModal({ stacks, defaultGroupId, onAdd, onClose }: {
                   onChange={(e) => onUrlChange(e.target.value)}
                 />
                 {importStatus === "loading" && <div style={{ fontSize: 11, color: "var(--ink-3)", marginTop: 4 }}>Importing product info…</div>}
-                {importStatus === "ok" && <div style={{ fontSize: 11, color: "var(--c-optimal)", marginTop: 4 }}>✓ Imported — review the fields below</div>}
-                {importStatus === "error" && <div style={{ fontSize: 11, color: "var(--c-atrisk)", marginTop: 4 }}>{importError} — fill manually</div>}
+                {importStatus === "ok" && (
+                  <div style={{ fontSize: 11, color: importNeedsVerify ? "var(--ink-3)" : "var(--c-optimal)", marginTop: 4 }}>
+                    {importNeedsVerify ? "Prefilled via web fetch — please double-check the facts below" : "✓ Imported — review the fields below"}
+                  </div>
+                )}
+                {importStatus === "error" && (
+                  <div style={{ fontSize: 11, color: "var(--ink-3)", marginTop: 6, lineHeight: 1.5 }}>
+                    Couldn&apos;t auto-read this page. Optional: paste the back-label image URL to read the Supplement Facts, or fill the fields manually.
+                    <div style={{ display: "flex", gap: 6, marginTop: 6 }}>
+                      <input
+                        className="vax-input"
+                        style={{ flex: 1, fontSize: 12 }}
+                        placeholder="Back-label image URL (right-click the label → Copy image address)"
+                        value={labelImageUrl}
+                        onChange={(e) => setLabelImageUrl(e.target.value)}
+                      />
+                      <button
+                        type="button"
+                        className="tx-history-toggle"
+                        disabled={!labelImageUrl.trim()}
+                        onClick={() => tryImport(f.product_url, labelImageUrl)}
+                      >Read label</button>
+                    </div>
+                  </div>
+                )}
               </Field>
             )}
             <Field label="Name">
@@ -583,20 +462,24 @@ function AddTreatmentModal({ stacks, defaultGroupId, onAdd, onClose }: {
             <Field label="Class (optional)">
               <input className="vax-input" placeholder="e.g. statin" value={f.class} onChange={(e) => set("class", e.target.value)} />
             </Field>
+            <div className="vax-sec-h">Regimen</div>
+            <Field label="Dose"><input className="vax-input" placeholder="e.g. 20mg" value={f.dose} onChange={(e) => set("dose", e.target.value)} /></Field>
+            <Field label="Frequency"><input className="vax-input" placeholder="e.g. daily" value={f.schedule} onChange={(e) => set("schedule", e.target.value)} /></Field>
             <Field label="Status">
               <select className="vax-input" value={f.status} onChange={(e) => set("status", e.target.value as TreatmentStatus)}>
                 {TREATMENT_STATUSES.map(s => <option key={s} value={s}>{statusLabel(s)}</option>)}
               </select>
             </Field>
-            <Field label="Dose"><input className="vax-input" placeholder="e.g. 20mg" value={f.dose} onChange={(e) => set("dose", e.target.value)} /></Field>
-            <Field label="Frequency"><input className="vax-input" placeholder="e.g. daily" value={f.schedule} onChange={(e) => set("schedule", e.target.value)} /></Field>
+            <Field label="For (indication)"><input className="vax-input" placeholder="e.g. high LDL" value={f.indication} onChange={(e) => set("indication", e.target.value)} /></Field>
+            <div className="vax-sec-h">Timeline</div>
             <Field label="Start date"><input type="date" className="vax-input" value={f.start_date} onChange={(e) => set("start_date", e.target.value)} /></Field>
             <Field label="End date"><input type="date" className="vax-input" value={f.end_date} onChange={(e) => set("end_date", e.target.value)} /></Field>
+            <div className="vax-sec-h">Context</div>
             <Field label="Provider"><input className="vax-input" placeholder="Clinic / doctor" value={f.provider} onChange={(e) => set("provider", e.target.value)} /></Field>
-            <Field label="For (indication)"><input className="vax-input" placeholder="e.g. high LDL" value={f.indication} onChange={(e) => set("indication", e.target.value)} /></Field>
             <Field label="Group (optional)"><StackSelect value={f.group_id} stacks={stacks} onChange={(v) => set("group_id", v)} /></Field>
           </div>
           <div style={{ marginTop: 16 }}>
+            <div className="vax-sec-h" style={{ marginBottom: 8 }}>Details</div>
             <Field label="Notes"><textarea className="vax-input" rows={2} value={f.notes} onChange={(e) => set("notes", e.target.value)} /></Field>
           </div>
           <div className="vax-modal-foot">
@@ -604,6 +487,7 @@ function AddTreatmentModal({ stacks, defaultGroupId, onAdd, onClose }: {
             <button className="pill-btn" disabled={!canSave} style={{ opacity: canSave ? 1 : 0.5 }} onClick={() => onAdd(f, importedAttrs)}>Add treatment</button>
           </div>
         </div>
+        )}
       </div>
     </>
   );
@@ -636,166 +520,6 @@ function StackModal({ initial, onSave, onClose }: {
           </div>
         </div>
       </div>
-    </>
-  );
-}
-
-// ── Editable detail drawer ────────────────────────────────────────────────────
-function TreatmentDrawer({ t, stacks, bioOpts, chapOpts, onClose, onSave, onDelete, onEnd, onChanged }: {
-  t: TreatmentView; stacks: TreatmentGroup[]; bioOpts: Opt[]; chapOpts: Opt[];
-  onClose: () => void; onSave: (patch: Record<string, unknown>) => void | Promise<void>; onDelete: () => void; onEnd: () => void; onChanged: () => void;
-}) {
-  const [f, setF] = useState({
-    label: t.label, status: t.status, dose: t.dose ?? "", schedule: t.schedule ?? "",
-    start_date: t.start_date ?? "", end_date: t.end_date ?? "",
-    provider: t.provider ?? "", indication: t.indication ?? "", notes: t.notes ?? "",
-    group_id: t.group_id ?? "",
-    product_url: (t.attributes?.source_product_url as string | undefined) ?? "",
-  });
-  const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF(prev => ({ ...prev, [k]: v }));
-  const d = deriveDisplay(t);
-  const [saved, setSaved] = useState<"idle" | "saving" | "saved">("idle");
-  const supplementFacts = t.type === "supplement"
-    ? (t.attributes?.supplement_facts as Array<{ nutrient: string; form: string | null; amount_per_serving: number; unit: string; elemental_mg: number | null }> | undefined)
-    : undefined;
-  const importedBrand = t.type === "supplement" ? (t.attributes?.brand as string | undefined) : undefined;
-  const doSave = async () => {
-    setSaved("saving");
-    const patch: Record<string, unknown> = { ...f, label: f.label.trim() || t.label, group_id: f.group_id || null };
-    if (t.type === "supplement") {
-      patch.attributes = { source_product_url: f.product_url.trim() || null };
-    }
-    await onSave(patch);
-    setSaved("saved"); setTimeout(() => setSaved("idle"), 1600);
-  };
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
-
-  return (
-    <>
-      <div className="drawer-backdrop" onClick={onClose} />
-      <aside className="drawer" style={{ width: 460 }}>
-        <div className="drawer-head">
-          <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-            <span className="tx-ico" style={{ color: "var(--ink-2)" }}><TreatmentIcon type={t.type} size={18} /></span>
-            <span className="vax-type-tag">{t.type}</span>
-            <span className={`status-pill ${pillClassFor(t)}`}>{d.label}</span>
-          </div>
-          <button className="drawer-close" onClick={onClose} aria-label="Close">✕</button>
-        </div>
-        <div className="drawer-content" style={{ padding: "24px 28px" }}>
-          {/* Editable name — saved with the rest of the form via "Save changes". */}
-          <input className="drawer-title-input" style={{ margin: "0 0 4px" }} aria-label="Name"
-            value={f.label} onChange={(e) => set("label", e.target.value)} />
-          {t.class && <div className="label" style={{ marginBottom: 10 }}>{t.class}</div>}
-          <InteractionBanners flags={t.flags} selfType="treatment_record" selfId={t.id} />
-          {t.dose && <div className="tx-drawer-dose"><span className="val">{t.dose}</span>{t.schedule && <span className="sched">{t.schedule}</span>}</div>}
-          <div className="vax-form-grid">
-            <Field label="Status">
-              <select className="vax-input" value={f.status} onChange={(e) => set("status", e.target.value as TreatmentStatus)}>
-                {TREATMENT_STATUSES.map(s => <option key={s} value={s}>{statusLabel(s)}</option>)}
-              </select>
-            </Field>
-            <Field label="Group"><StackSelect value={f.group_id} stacks={stacks} onChange={(v) => set("group_id", v)} /></Field>
-            <Field label="Dose"><input className="vax-input" value={f.dose} onChange={(e) => set("dose", e.target.value)} /></Field>
-            <Field label="Frequency"><input className="vax-input" value={f.schedule} onChange={(e) => set("schedule", e.target.value)} /></Field>
-            <Field label="For (indication)"><input className="vax-input" value={f.indication} onChange={(e) => set("indication", e.target.value)} /></Field>
-            <Field label="Provider"><input className="vax-input" value={f.provider} onChange={(e) => set("provider", e.target.value)} /></Field>
-            <Field label="Start date"><input type="date" className="vax-input" value={f.start_date} onChange={(e) => set("start_date", e.target.value)} /></Field>
-            <Field label="End date"><input type="date" className="vax-input" value={f.end_date} onChange={(e) => set("end_date", e.target.value)} /></Field>
-          </div>
-          {/* Read-only: the open pause window (server-maintained on the Active↔Paused toggle). */}
-          {t.status === "paused" && openPause(t.attributes) && (
-            <div className="label" style={{ marginTop: 8 }}>Paused since {fmtDate(openPause(t.attributes)!.from)}</div>
-          )}
-          <div style={{ marginTop: 16 }}>
-            <Field label="Notes"><textarea className="vax-input" rows={3} value={f.notes} onChange={(e) => set("notes", e.target.value)} /></Field>
-          </div>
-          {t.type === "supplement" && (
-            <div style={{ marginTop: 16 }}>
-              <Field label="Product URL">
-                <input
-                  className="vax-input"
-                  placeholder="https://sg.iherb.com/pr/…"
-                  value={f.product_url}
-                  onChange={(e) => set("product_url", e.target.value)}
-                />
-                {f.product_url && (
-                  <div style={{ marginTop: 4 }}>
-                    <a href={f.product_url} target="_blank" rel="noopener noreferrer"
-                      style={{ fontSize: 11, color: "var(--c-optimal)", textDecoration: "none" }}>
-                      Open product page ↗
-                    </a>
-                  </div>
-                )}
-              </Field>
-              {supplementFacts && supplementFacts.length > 0 && (
-                <div style={{ marginTop: 4 }}>
-                  <div style={{ fontSize: 11, textTransform: "uppercase", letterSpacing: "0.07em", color: "var(--ink-3)", fontWeight: 500, marginBottom: 8 }}>
-                    Supplement Facts{importedBrand && <span style={{ textTransform: "none", marginLeft: 6, fontWeight: 400 }}>— {importedBrand}</span>}
-                  </div>
-                  <div style={{ border: "1px solid var(--hair)", borderRadius: 8, overflow: "hidden" }}>
-                    <div style={{ display: "grid", gridTemplateColumns: "2fr 1fr 1fr", padding: "6px 12px", background: "var(--surface)", fontSize: 10, textTransform: "uppercase", letterSpacing: "0.07em", color: "var(--ink-3)", fontWeight: 500, borderBottom: "1px solid var(--hair)" }}>
-                      <span>Nutrient</span><span style={{ textAlign: "right" }}>Per serving</span><span style={{ textAlign: "right" }}>Elemental</span>
-                    </div>
-                    {supplementFacts.map((row, i) => (
-                      <div key={i} style={{ display: "grid", gridTemplateColumns: "2fr 1fr 1fr", padding: "7px 12px", borderBottom: "1px solid var(--hair)", alignItems: "center", background: i % 2 === 0 ? "var(--surface-2)" : "var(--surface)" }}>
-                        <div>
-                          <div style={{ fontSize: 13, color: "var(--ink)" }}>{row.nutrient}</div>
-                          {row.form && <div style={{ fontSize: 11, color: "var(--ink-3)" }}>{row.form}</div>}
-                        </div>
-                        <div style={{ fontSize: 13, textAlign: "right", color: "var(--ink-2)" }}>{row.amount_per_serving} {row.unit}</div>
-                        <div style={{ fontSize: 13, textAlign: "right", color: row.elemental_mg != null ? "var(--c-optimal)" : "var(--ink-4)" }}>
-                          {row.elemental_mg != null ? `${row.elemental_mg} mg` : "—"}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-          <Accordion title="Linked biomarkers & conditions" defaultOpen>
-            <LinkEditor entityType="treatment_record" entityId={t.id} links={t.links ?? []} onChanged={onChanged}
-              groups={[
-                { key: "bio", label: "Monitored biomarkers", addLabel: "+ Link biomarker", otherType: "biomarker", relation: "monitors", entityIsSource: true, options: bioOpts },
-                { key: "chap", label: "Treats / targets", addLabel: "+ Link condition", otherType: "health_chapter", relation: "treats", entityIsSource: true, options: chapOpts },
-              ]} />
-          </Accordion>
-          {(t.outcomes?.length ?? 0) > 0 && (
-            <Accordion title="Outcomes" defaultOpen>
-              <OutcomesSection outcomes={t.outcomes ?? []} recorded={t.recordedOutcomes ?? []} />
-            </Accordion>
-          )}
-          {hasCatalogProfile(t.catalogProfile) && (
-            <Accordion title="Possible side effects & interactions">
-              <CatalogProfile profile={t.catalogProfile} />
-            </Accordion>
-          )}
-          {t.type === "supplement" ? (
-            <NutritionInfoSection
-              treatmentId={t.id}
-              catalogId={t.catalog_id}
-              initialInsight={t.attributes?.dosage_insight as DosageInsight | undefined}
-            />
-          ) : t.type === "medication" ? (
-            <div style={{ marginTop: 12, fontSize: 12, color: "var(--ink-3)", padding: "8px 12px", background: "var(--surface)", borderRadius: 8 }}>
-              Dosage is prescribed — discuss changes with your doctor.
-            </div>
-          ) : null}
-          <ObservationLogEditor subjectType="treatment_record" subjectId={t.id} logs={t.logs ?? []}
-            label="Symptoms & side effects" addLabel="+ Log symptom / side effect" defaultKind="side_effect" onChanged={onChanged} />
-          <div style={{ display: "flex", gap: 8, marginTop: 24, flexWrap: "wrap" }}>
-            <button className="pill-btn" disabled={saved === "saving"} onClick={doSave}>{saved === "saving" ? "Saving…" : saved === "saved" ? "Saved ✓" : "Save changes"}</button>
-            {d.current && <button className="pill-btn ghost" onClick={onEnd}>End treatment</button>}
-            <button className="pill-btn ghost" style={{ marginLeft: "auto", color: "var(--c-atrisk)" }} onClick={onDelete}>Delete</button>
-          </div>
-        </div>
-      </aside>
     </>
   );
 }
@@ -850,8 +574,74 @@ export default function TreatmentsClient({ initialDetailId = null, profile = nul
 
   const openAdd = (groupId?: string) => { setAddToStackId(groupId); setAdding(true); };
 
+  // Treatment Explorer — the "considering" band + Exploration history + report
+  // drawer + convert flow. One fetch/poll shared by the band and the history.
+  const explore = useExplorations();
+  const bumpExplore = explore.refresh;
+  const [reportFor, setReportFor] = useState<ExplorationView | null>(null);
+  const [convertFrom, setConvertFrom] = useState<ExplorationView | null>(null);
+  const discardExploration = async (id: string) => {
+    await fetch(`/api/treatments/explore/${id}`, { method: "DELETE" });
+    setReportFor(null); bumpExplore();
+  };
+  // "Save this check" — archive: leaves the banner, lands in Exploration history.
+  const saveExplorationCheck = async (id: string) => {
+    await fetch(`/api/treatments/explore/${id}`, {
+      method: "PATCH", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "archive" }),
+    });
+    setReportFor(null); bumpExplore();
+  };
+  const startConvert = (x: ExplorationView) => {
+    setReportFor(null);
+    setConvertFrom(x);
+    setAdding(true);
+  };
+
+  // Gemini ADC reauth CTA (shared upload-pipeline pattern): set when a treatment add
+  // couldn't fire background discovery because credentials expired. The CTA re-runs
+  // the skipped baseline pass after reauth, or on Claude via "Use Claude Instead".
+  const [geminiAuth, setGeminiAuth] = useState<{ claudeAvailable: boolean } | null>(null);
+  const [reauthing, setReauthing] = useState(false);
+  const [rediscovering, setRediscovering] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+
+  const runDiscoveryNow = async (forceClaude: boolean) => {
+    setRediscovering(true);
+    setAuthError(null);
+    try {
+      const res = await fetch("/api/insights/discover", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode: "baseline", forceClaude }),
+      });
+      const j = await res.json() as { geminiAuthError?: boolean; claudeAvailable?: boolean; error?: string };
+      if (j.geminiAuthError) setGeminiAuth({ claudeAvailable: j.claudeAvailable ?? false });
+      else if (!res.ok || j.error) setAuthError(j.error ?? `Research failed (${res.status}) — try again.`);
+      else { setGeminiAuth(null); await load(); }
+    } catch {
+      setAuthError("Network error — check your connection and try again.");
+    }
+    setRediscovering(false);
+  };
+
+  const reauthGemini = async () => {
+    setReauthing(true);
+    setAuthError(null);
+    try {
+      const res = await fetch("/api/auth/gemini-reauth", { method: "POST" });
+      const j = await res.json() as { ok: boolean; error?: string };
+      setReauthing(false);
+      if (j.ok) await runDiscoveryNow(false);
+      else setAuthError(j.error ?? "Re-authentication failed — try again.");
+      return;
+    } catch {
+      setAuthError("Could not reach gcloud. Is the Google Cloud SDK installed?");
+    }
+    setReauthing(false);
+  };
+
   const addTreatment = async (f: FormState, importedAttrs?: Record<string, unknown>) => {
-    const id = await fetch("/api/treatments", {
+    const created = await fetch("/api/treatments", {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         type: f.type, name: f.name.trim(), class: f.class || null, status: f.status,
@@ -859,15 +649,21 @@ export default function TreatmentsClient({ initialDetailId = null, profile = nul
         start_date: f.start_date || null, end_date: f.end_date || null,
         provider: f.provider || null, indication: f.indication || null, notes: f.notes || null,
         group_id: f.group_id || null,
+        // Treatment Explorer convert: stamp provenance + flip the exploration to converted.
+        ...(convertFrom && { exploration_id: convertFrom.id }),
       }),
-    }).then(r => r.json()).then(j => j.id as string | undefined);
+    }).then(r => r.json()) as { id?: string; geminiAuthError?: boolean; claudeAvailable?: boolean };
+    const id = created.id;
+    if (created.geminiAuthError) setGeminiAuth({ claudeAvailable: created.claudeAvailable ?? false });
     if (id && importedAttrs && Object.keys(importedAttrs).length > 0) {
       await fetch(`/api/treatments/${id}`, {
         method: "PATCH", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ attributes: importedAttrs }),
       });
     }
-    setAdding(false); await load();
+    setAdding(false);
+    if (convertFrom) { setConvertFrom(null); bumpExplore(); } // card leaves the band
+    await load();
   };
   const patchTreatment = async (id: string, patch: Record<string, unknown>) => {
     await fetch(`/api/treatments/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch) });
@@ -921,6 +717,24 @@ export default function TreatmentsClient({ initialDetailId = null, profile = nul
           </div>
         </div>
       </div>
+
+      {/* Treatment Explorer — candidates being researched (not part of the record). */}
+      <ExploreBand candidates={explore.candidates} onOpenReport={setReportFor} onRetry={explore.retry} />
+
+      {geminiAuth && (
+        <div style={{ marginBottom: 16 }}>
+          <GeminiAuthPrompt
+            claudeAvailable={geminiAuth.claudeAvailable}
+            reauthing={reauthing}
+            busy={rediscovering}
+            onReauth={reauthGemini}
+            onUseClaude={() => runDiscoveryNow(true)}
+            note="Treatment saved — but Gemini credentials expired, so background research didn't run. Re-authenticate, or research with Claude instead."
+            busyLabel="Researching…"
+          />
+          {authError && <p style={{ margin: "6px 0 0", fontSize: 11, color: "var(--c-atrisk, #c0392b)" }}>⚠ {authError}</p>}
+        </div>
+      )}
 
       {loading ? (
         <div className="empty-state">Loading…</div>
@@ -993,10 +807,41 @@ export default function TreatmentsClient({ initialDetailId = null, profile = nul
         </>
       )}
 
-      {adding && <AddTreatmentModal stacks={data.stacks} defaultGroupId={addToStackId} onAdd={addTreatment} onClose={() => setAdding(false)} />}
+      {/* ── Exploration — saved checks (archived explorations; not part of the record) ── */}
+      <ExplorationHistory archived={explore.archived} onOpen={setReportFor} />
+
+      {adding && (
+        <AddTreatmentModal
+          stacks={data.stacks}
+          defaultGroupId={addToStackId}
+          converting={!!convertFrom}
+          initial={convertFrom ? {
+            type: convertFrom.proposed.type as TreatmentType,
+            name: convertFrom.proposed.name,
+            class: convertFrom.proposed.class ?? "",
+            dose: convertFrom.proposed.dose ?? "",
+            schedule: convertFrom.proposed.schedule ?? "",
+            indication: convertFrom.proposed.indication ?? "",
+            product_url: convertFrom.proposed.product_url ?? "",
+          } : undefined}
+          onAdd={addTreatment}
+          onExplored={bumpExplore}
+          onClose={() => { setAdding(false); setConvertFrom(null); }}
+        />
+      )}
       {stackModal.open && <StackModal initial={stackModal.edit} onSave={saveStack} onClose={() => setStackModal({ open: false, edit: null })} />}
+      {reportFor && (
+        <ExplorationReportDrawer
+          exploration={reportFor}
+          onClose={() => setReportFor(null)}
+          onDiscard={() => discardExploration(reportFor.id)}
+          onAddToRecord={() => startConvert(reportFor)}
+          onSaveCheck={() => saveExplorationCheck(reportFor.id)}
+          onChanged={bumpExplore}
+        />
+      )}
       {detail && (
-        <TreatmentDrawer t={detail} stacks={data.stacks} bioOpts={bioOpts} chapOpts={chapOpts} onClose={closeDetail}
+        <TreatmentDrawer key={detail.id} t={detail} stacks={data.stacks} bioOpts={bioOpts} chapOpts={chapOpts} onClose={closeDetail}
           onSave={(patch) => patchTreatment(detail.id, patch)} onDelete={() => deleteTreatment(detail.id)}
           onEnd={() => patchTreatment(detail.id, { status: "completed", end_date: detail.end_date ?? todayISO() })} onChanged={load} />
       )}

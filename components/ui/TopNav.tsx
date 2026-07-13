@@ -1,6 +1,5 @@
 "use client";
 import Link from "next/link";
-import Image from "next/image";
 import { usePathname } from "next/navigation";
 
 const TABS = [
@@ -30,7 +29,8 @@ export default function TopNav() {
   return (
     <nav className="topnav">
       <Link href="/" className="brand">
-        <Image src="/xx-logo.png" alt="NüHealth" width={36} height={36} style={{ objectFit: "contain" }} priority />
+        {/* plain <img>: next/image sends SVG srcs through the optimizer, which rejects them */}
+        <img src="/nuhealth-heart-fingerprint.svg" alt="NüHealth" width={36} height={36} style={{ objectFit: "contain" }} />
         <span>NüHealth</span>
       </Link>
       <div className="nav-tabs">

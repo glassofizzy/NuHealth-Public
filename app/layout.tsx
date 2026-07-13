@@ -23,11 +23,13 @@ export const metadata: Metadata = {
 };
 
 import TopNav from "@/components/ui/TopNav";
+import ScrollbarActivity from "@/components/ui/ScrollbarActivity";
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en" className={`${instrumentSerif.variable} ${jetbrainsMono.variable}`}>
       <body className="app">
+        <ScrollbarActivity />
         <TopNav />
         <main style={{ flex: 1 }}>{children}</main>
       </body>

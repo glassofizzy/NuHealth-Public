@@ -7,7 +7,7 @@ type Props = {
   params: Promise<{ section: string }>;
 };
 
-const LIBRARY_SECTIONS = new Set(["biomarkers", "vaccines", "treatments", "nutrition"]);
+const LIBRARY_SECTIONS = new Set(["biomarkers", "vaccines", "treatments", "nutrition", "procedures"]);
 
 export default async function LibrarySectionPage({ params }: Props) {
   const { section } = await params;
@@ -18,7 +18,7 @@ export default async function LibrarySectionPage({ params }: Props) {
   return (
     <SettingsClient
       activeTab="library"
-      librarySection={section as "biomarkers" | "vaccines" | "treatments" | "nutrition"}
+      librarySection={section as "biomarkers" | "vaccines" | "treatments" | "nutrition" | "procedures"}
     />
   );
 }

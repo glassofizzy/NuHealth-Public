@@ -42,10 +42,13 @@ next-env.d.ts
 .gstack/
 .claude/
 
-# Personal health data — never commit (whole data/ dir: DB, uploads, backups)
+# Local health data — never commit (whole data/ dir: DB, uploads, backups).
+# The empty data/ dir is preserved in the repo via data/.gitkeep so a fresh
+# clone has somewhere to write.
 data/
+!data/.gitkeep
 
-# Quarantine folder holding the STEP-1 personal files pending deletion (see checklist below)
+# Local-only scratch dirs
 TO DELETE GITIGNORE/
 .tidedb
 
@@ -56,7 +59,14 @@ CLAUDE.md
 UAT_*.md
 SPRINT_*.md
 TESTING.md
-docs/
+
+# docs/ is local-only by default. Use `docs/*` (not `docs/`) so the two
+# published references below can be negated back in — git will not descend
+# into an excluded *directory*, so `docs/` + `!docs/API.md` would silently
+# fail to track anything.
+docs/*
+!docs/API.md
+!docs/AI_PIPELINE.md
 
 # Private local versioning of the untracked docs above (scripts/archive-docs.mjs)
 docs-archive/
@@ -68,90 +78,13 @@ design_handoff_treatments_health/
 *.pdf
 *.zip
 
-# Design folders with real data screenshots
+# Design working folders
 Insights Card/
 IVF Claude Design UIUX/
 
+# Logo working files — the shipped assets are public/nuhealth-heart-fingerprint.svg
+# and app/icon.svg
+/Fingerprint heart*.png
+
 # HTML files (app exports, prototypes, diagrams) — all stay local
 *.html
-
-# =============================================================================
-# PRE-GITHUB PUBLIC CHECKLIST — Personal Data Removal
-# =============================================================================
-# Context: The repo contains personal health data, fertility records, and real
-# lab reports used for development. None of this should go to a public GitHub
-# repo. Work through steps 1–6 before running `git init` or `git push`.
-#
-# STEP 1 — Delete these files from the repo root
-#
-# Personal health PDFs:
-#   [ ] Prenatal Blood Report Jan 2025 REDACTED.pdf (1.4 MB)
-#   [ ] IY_Wharton Health Records_Blood test.pdf (33 KB)
-#   [ ] Lab results MITO-C GLUF 5JUF- redacted.pdf (119 KB)
-#   [ ] Blood test 2012.pdf (1.8 MB)
-#
-# Personal health images:
-#   [ ] Hormone Panel Egg Retrieval IVF.png (567 KB) — IVF fertility panel
-#   [ ] Virtus May 4.jpeg (2.1 MB)
-#   [ ] Virtus May 4 - 2.jpeg (522 KB)
-#
-# Zip archives (may contain compressed copies of the above):
-#   [ ] Biomarkers.zip (16 KB)
-#   [ ] Insights Card.zip (9.1 MB)
-#
-# STEP 2 — Delete or confirm gitignored directories
-#
-#   [ ] data/uploads/       — 50+ SHA-named lab report files (9.3 MB). Gitignored above.
-#   [ ] data/biomarkers.db  — main SQLite DB with all health data (3.6 MB). Gitignored above.
-#   [ ] data/tide.db        — empty but gitignored above.
-#   [ ] data/backups/       — 4 backup DBs including IVF cycle data. Gitignored above.
-#         biomarkers-2026-05.db
-#         biomarkers-2026-06.db
-#         manual-2026-05-30-08-02-48.db
-#         manual-v32-fertility-cleanup-2026-06-03.db
-#   [ ] Insights Card/uploads/ — screenshots of real health platform (6.9 MB). Gitignored above.
-#         members.mitohealth.com_data.png (1.9 MB)
-#         members.mitohealth.com_data (1).png (2.1 MB)
-#         members.mitohealth.com_data (2).png (863 KB)
-#   [ ] IVF Claude Design UIUX/uploads/ — 19 PNG files of IVF design work (3.8 MB). Gitignored above.
-#         IMG_3182.jpeg (1.6 MB) — unknown content, check before committing.
-#
-# STEP 3 — Decide on HTML design files
-#
-#   [ ] Tide Biomarkers.html     — review for embedded real data before committing. Gitignored above.
-#   [ ] Tide Biomarkers v2.html  — same review. Gitignored above.
-#   [ ] Biomarker Library CMS.html — small (1.6 KB), likely safe, but review. Gitignored above.
-#   [x] architecture.html        — 24 KB system diagram, no health data, safe to keep.
-#
-# STEP 4 — .gitignore
-#   Already updated (the entries above cover data/, *.pdf, *.zip, design folders, HTML exports).
-#
-# STEP 5 — Rotate your API key (do this FIRST, before any push)
-#
-#   [ ] console.anthropic.com → API Keys → revoke current ANTHROPIC_API_KEY → generate new one.
-#   [ ] Update .env with the new key.
-#   Note: GOOGLE_CLOUD_PROJECT is a project ID, not a secret — safe to leave.
-#   Note: .env is already gitignored. Rotation is a precaution against log exposure.
-#   NEVER instruct an agent to read .env contents. To verify coverage without opening it:
-#     git check-ignore -v .env
-#
-# STEP 6 — Final check before `git init`
-#
-#   Run from repo root and verify output is empty (or only NüHealth Logo.png / docs placeholders):
-#
-#     find . -not -path './.next/*' -not -path './node_modules/*' \
-#       \( -name "*.pdf" -o -name "*.db" -o -name "*.jpeg" -o -name "*.png" -o -name "*.zip" \) \
-#       | sort
-#
-#   Then scan for unknowns:
-#     git status --short
-#
-# FILES SAFE TO COMMIT (updated 2026-07-03 — internal process docs now stay local)
-#   README.md
-#   app/, lib/, components/, hooks/, scripts/, test-stubs/, public/  (source code)
-#   package.json, tsconfig.json, next.config.ts, vitest.config.ts
-#   .gitignore (this file)
-# EXCLUDED by policy: REQUIREMENTS.md, CLAUDE.md, docs/, UAT_*/SPRINT_*/TESTING.md,
-#   design_handoff_treatments_health/, all *.html — versioned privately in docs-archive/
-#   via scripts/archive-docs.mjs (predev/pretest).
-# =============================================================================

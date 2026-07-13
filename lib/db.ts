@@ -97,7 +97,7 @@ function initSchema(db: Database.Database) {
 /** Latest migration number. BUMP THIS with every new migration — it gates the
  *  automatic pre-migration backup below, and db.test.ts asserts a fully-migrated
  *  DB lands exactly here, so a migration can't ship without the bump. */
-export const SCHEMA_VERSION = 58;
+export const SCHEMA_VERSION = 62;
 
 /** GUARDRAIL: the DB holds real health data, and ANY process that opens it
  *  (dev server boot, a stray script) runs pending migrations. Before the first
@@ -3688,6 +3688,143 @@ function migrate(db: Database.Database) {
       db.pragma("user_version = 59");
     })();
   }
+
+  if (v < 60) {
+    // Treatment Explorer — candidate treatments checked against the user's record
+    // BEFORE being started. Explorations live in their own table (never
+    // treatment_records — structural exclusion from all treatment/insight
+    // queries) but share treatment_catalog via find-or-create so the existing
+    // enrichment pipeline covers them. Two CMS prompt columns for the explorer's
+    // research + evaluator stages. Column/table guards keep this re-run-safe.
+    db.transaction(() => {
+      const cols60 = new Set(
+        (db.prepare("PRAGMA table_info(app_settings)").all() as { name: string }[]).map(c => c.name)
+      );
+      if (!cols60.has("treatment_explorer_research_prompt")) {
+        db.exec("ALTER TABLE app_settings ADD COLUMN treatment_explorer_research_prompt TEXT");
+      }
+      if (!cols60.has("treatment_explorer_evaluator_prompt")) {
+        db.exec("ALTER TABLE app_settings ADD COLUMN treatment_explorer_evaluator_prompt TEXT");
+      }
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS treatment_explorations (
+          id                  TEXT PRIMARY KEY,
+          created_at          TEXT NOT NULL DEFAULT (datetime('now')),
+          updated_at          TEXT NOT NULL DEFAULT (datetime('now')),
+          status              TEXT NOT NULL DEFAULT 'explored' CHECK (status IN ('explored','archived','converted')),
+          run_status          TEXT NOT NULL DEFAULT 'running' CHECK (run_status IN ('running','complete','error')),
+          proposed            TEXT NOT NULL,
+          catalog_id          TEXT REFERENCES treatment_catalog(id) ON DELETE SET NULL,
+          deterministic       TEXT,
+          narrative           TEXT,
+          narrative_error     TEXT,
+          generation_id       TEXT,
+          converted_record_id TEXT REFERENCES treatment_records(id) ON DELETE SET NULL
+        )
+      `);
+      db.pragma("user_version = 60");
+    })();
+  }
+
+  if (v < 61) {
+    // Library CMS + enrichment for the non-supplement treatment types.
+    //   drug_library      — shared by medication + injection (keyed by generic_name)
+    //   procedure_library — shared by procedure + therapy/physio (keyed by name, category discriminator)
+    // Both mirror supplement_library's spine (enrichment_source/reviewed gate, JSON-as-TEXT arrays).
+    // Two new nullable catalog FK columns link a catalog entry to its library row per type
+    // (supplement's library_id is left untouched). Two CMS-editable enrichment prompt columns
+    // on app_settings (§8g). Column/table guards keep this re-run-safe.
+    db.transaction(() => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS drug_library (
+          id                   TEXT PRIMARY KEY,
+          generic_name         TEXT NOT NULL UNIQUE,
+          brand_names          TEXT NOT NULL DEFAULT '[]',
+          drug_class           TEXT,
+          indications          TEXT NOT NULL DEFAULT '[]',
+          dosing_guidelines    TEXT NOT NULL DEFAULT '[]',
+          intake_guidance      TEXT NOT NULL DEFAULT '[]',
+          forms_routes         TEXT NOT NULL DEFAULT '[]',
+          interactions         TEXT NOT NULL DEFAULT '[]',
+          contraindications    TEXT NOT NULL DEFAULT '[]',
+          side_effects         TEXT NOT NULL DEFAULT '[]',
+          monitoring           TEXT NOT NULL DEFAULT '[]',
+          boxed_warning        TEXT,
+          pregnancy_lactation  TEXT,
+          alternatives         TEXT NOT NULL DEFAULT '[]',
+          brand_alerts         TEXT NOT NULL DEFAULT '[]',
+          cms_notes            TEXT,
+          enrichment_source    TEXT,
+          enrichment_reviewed  INTEGER NOT NULL DEFAULT 0,
+          created_at           TEXT DEFAULT (datetime('now')),
+          updated_at           TEXT DEFAULT (datetime('now'))
+        );
+
+        CREATE TABLE IF NOT EXISTS procedure_library (
+          id                   TEXT PRIMARY KEY,
+          name                 TEXT NOT NULL UNIQUE,
+          category             TEXT NOT NULL DEFAULT 'procedure' CHECK (category IN ('therapy','procedure')),
+          modality             TEXT,
+          overview             TEXT,
+          indications          TEXT NOT NULL DEFAULT '[]',
+          preparation          TEXT NOT NULL DEFAULT '[]',
+          what_happens         TEXT NOT NULL DEFAULT '[]',
+          typical_course       TEXT,
+          recovery_aftercare   TEXT NOT NULL DEFAULT '[]',
+          risks_complications  TEXT NOT NULL DEFAULT '[]',
+          contraindications    TEXT NOT NULL DEFAULT '[]',
+          precautions          TEXT NOT NULL DEFAULT '[]',
+          alternatives         TEXT NOT NULL DEFAULT '[]',
+          cms_notes            TEXT,
+          enrichment_source    TEXT,
+          enrichment_reviewed  INTEGER NOT NULL DEFAULT 0,
+          created_at           TEXT DEFAULT (datetime('now')),
+          updated_at           TEXT DEFAULT (datetime('now'))
+        );
+      `);
+
+      const cat61 = new Set(
+        (db.prepare("PRAGMA table_info(treatment_catalog)").all() as { name: string }[]).map(c => c.name)
+      );
+      if (!cat61.has("drug_library_id")) {
+        db.prepare("ALTER TABLE treatment_catalog ADD COLUMN drug_library_id TEXT REFERENCES drug_library(id) ON DELETE SET NULL").run();
+      }
+      if (!cat61.has("proc_library_id")) {
+        db.prepare("ALTER TABLE treatment_catalog ADD COLUMN proc_library_id TEXT REFERENCES procedure_library(id) ON DELETE SET NULL").run();
+      }
+
+      const app61 = new Set(
+        (db.prepare("PRAGMA table_info(app_settings)").all() as { name: string }[]).map(c => c.name)
+      );
+      if (!app61.has("drug_library_prompt")) {
+        db.exec("ALTER TABLE app_settings ADD COLUMN drug_library_prompt TEXT");
+      }
+      if (!app61.has("procedure_library_prompt")) {
+        db.exec("ALTER TABLE app_settings ADD COLUMN procedure_library_prompt TEXT");
+      }
+
+      db.pragma("user_version = 61");
+    })();
+  }
+
+  if (v < 62) {
+    // Per-user dismissal of interaction/contraindication flags that don't apply.
+    // Flags are stateless (recomputed every request) with a stable id
+    // (`${source}:${edgeKey}`), so a dismissal is stored by that flag_id and
+    // applied as a presentation-only mark — the engine/discovery still see the
+    // contraindication. Single-user app → no user_id needed. Reversible (DELETE).
+    db.transaction(() => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS dismissed_flags (
+          flag_id      TEXT PRIMARY KEY,
+          rule_id      TEXT,
+          reason       TEXT,
+          dismissed_at TEXT DEFAULT (datetime('now'))
+        );
+      `);
+      db.pragma("user_version = 62");
+    })();
+  }
 }
 
 // ── Monthly backup ────────────────────────────────────────────────────────────
@@ -4066,6 +4203,10 @@ export interface AppSettings {
   judge_prompt: string | null;
   discovery_research_prompt: string | null;
   discovery_evaluator_prompt: string | null;
+  treatment_explorer_research_prompt: string | null;
+  treatment_explorer_evaluator_prompt: string | null;
+  drug_library_prompt: string | null;
+  procedure_library_prompt: string | null;
   trace_insights_enabled: number | null;
 }
 
@@ -4085,12 +4226,16 @@ export interface AppSettingsUpdate {
   judge_prompt?: string | null;
   discovery_research_prompt?: string | null;
   discovery_evaluator_prompt?: string | null;
+  treatment_explorer_research_prompt?: string | null;
+  treatment_explorer_evaluator_prompt?: string | null;
+  drug_library_prompt?: string | null;
+  procedure_library_prompt?: string | null;
   trace_insights_enabled?: number | null;
 }
 
 export function getAppSettings(): AppSettings {
   const row = getDb()
-    .prepare("SELECT insights_prompt, enrich_prompt, freshness_prompt_addition, temporal_compatibility_prompt_addition, per_pattern_prompt, cross_system_prompt, cross_system_derived_prompt, action_prompt, critic_prompt, judge_prompt, discovery_research_prompt, discovery_evaluator_prompt, trace_insights_enabled FROM app_settings WHERE id = 'default'")
+    .prepare("SELECT insights_prompt, enrich_prompt, freshness_prompt_addition, temporal_compatibility_prompt_addition, per_pattern_prompt, cross_system_prompt, cross_system_derived_prompt, action_prompt, critic_prompt, judge_prompt, discovery_research_prompt, discovery_evaluator_prompt, treatment_explorer_research_prompt, treatment_explorer_evaluator_prompt, drug_library_prompt, procedure_library_prompt, trace_insights_enabled FROM app_settings WHERE id = 'default'")
     .get() as AppSettings | undefined;
   // Idempotent even if the singleton row was deleted (T-K-9).
   return row ?? {
@@ -4106,6 +4251,10 @@ export function getAppSettings(): AppSettings {
     judge_prompt: null,
     discovery_research_prompt: null,
     discovery_evaluator_prompt: null,
+    treatment_explorer_research_prompt: null,
+    treatment_explorer_evaluator_prompt: null,
+    drug_library_prompt: null,
+    procedure_library_prompt: null,
     trace_insights_enabled: null,
   };
 }
@@ -4135,6 +4284,10 @@ export function updateAppSettings(fields: AppSettingsUpdate): void {
   if ("judge_prompt" in fields) { sets.push("judge_prompt = ?"); vals.push(normalize(fields.judge_prompt)); }
   if ("discovery_research_prompt" in fields) { sets.push("discovery_research_prompt = ?"); vals.push(normalize(fields.discovery_research_prompt)); }
   if ("discovery_evaluator_prompt" in fields) { sets.push("discovery_evaluator_prompt = ?"); vals.push(normalize(fields.discovery_evaluator_prompt)); }
+  if ("treatment_explorer_research_prompt" in fields) { sets.push("treatment_explorer_research_prompt = ?"); vals.push(normalize(fields.treatment_explorer_research_prompt)); }
+  if ("treatment_explorer_evaluator_prompt" in fields) { sets.push("treatment_explorer_evaluator_prompt = ?"); vals.push(normalize(fields.treatment_explorer_evaluator_prompt)); }
+  if ("drug_library_prompt" in fields) { sets.push("drug_library_prompt = ?"); vals.push(normalize(fields.drug_library_prompt)); }
+  if ("procedure_library_prompt" in fields) { sets.push("procedure_library_prompt = ?"); vals.push(normalize(fields.procedure_library_prompt)); }
   if ("trace_insights_enabled" in fields) { sets.push("trace_insights_enabled = ?"); vals.push(fields.trace_insights_enabled ?? 0); }
   if (sets.length === 0) return;
 
@@ -4193,6 +4346,22 @@ export function getDiscoveryResearchPromptOverride(): string | null {
 
 export function getDiscoveryEvaluatorPromptOverride(): string | null {
   return getAppSettings().discovery_evaluator_prompt;
+}
+
+export function getTreatmentExplorerResearchPromptOverride(): string | null {
+  return getAppSettings().treatment_explorer_research_prompt;
+}
+
+export function getTreatmentExplorerEvaluatorPromptOverride(): string | null {
+  return getAppSettings().treatment_explorer_evaluator_prompt;
+}
+
+export function getDrugLibraryPromptOverride(): string | null {
+  return getAppSettings().drug_library_prompt;
+}
+
+export function getProcedureLibraryPromptOverride(): string | null {
+  return getAppSettings().procedure_library_prompt;
 }
 
 export function isInsightTracingEnabled(): boolean {
